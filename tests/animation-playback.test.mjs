@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 
 import { AnimationPlayback } from '../src/scripts/animation.ts';
 import { classify, describeEntry } from '../src/scripts/player.ts';
+import { anim as build } from '../scripts/anim-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const pkgDir = path.dirname(require.resolve('@play198x/web/package.json'));
@@ -25,52 +26,8 @@ await init({ module_or_path: wasmBytes });
 
 const JIFFY = 1000 / 60;
 
-function chunk(id, payload) {
-  const out = new Uint8Array(8 + payload.length + (payload.length % 2));
-  out.set(new TextEncoder().encode(id), 0);
-  new DataView(out.buffer).setUint32(4, payload.length);
-  out.set(payload, 8);
-  return out;
-}
-
-function concat(...parts) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-}
-
-const form = (kind, children) => chunk('FORM', concat(new TextEncoder().encode(kind), children));
-
-/** A 16×1 one-plane ANIM with `frames` frames, each delta held `reltime`
- * jiffies. Frame n has byte column 0 set to n, so frames differ. */
-function anim(frames, reltime) {
-  const bmhd = new Uint8Array(20);
-  const view = new DataView(bmhd.buffer);
-  view.setUint16(0, 16);
-  view.setUint16(2, 1);
-  bmhd[8] = 1;
-  bmhd[14] = 10;
-  bmhd[15] = 11;
-  view.setUint16(16, 16);
-  view.setUint16(18, 1);
-  const parts = [
-    form('ILBM', concat(chunk('BMHD', bmhd), chunk('CMAP', new Uint8Array([0, 0, 0, 255, 255, 255])), chunk('BODY', new Uint8Array(2)))),
-  ];
-  for (let n = 1; n < frames; n += 1) {
-    const anhd = new Uint8Array(40);
-    anhd[0] = 5;
-    new DataView(anhd.buffer).setUint32(14, reltime);
-    const dlta = new Uint8Array(64 + 5);
-    new DataView(dlta.buffer).setUint32(0, 64);
-    dlta.set([1, 0, 1, n & 0xff, 0], 64);
-    parts.push(form('ILBM', concat(chunk('ANHD', anhd), chunk('DLTA', dlta))));
-  }
-  return form('ANIM', concat(...parts));
-}
+/** A 16×1 ANIM with `frames` frames, each delta held `reltime` jiffies. */
+const anim = (frames, reltime) => build({ frames, reltime });
 
 /** A scheduler driven by hand: `run(time)` fires whatever is queued. */
 function fakeScheduler() {

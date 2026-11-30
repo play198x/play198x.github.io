@@ -37,7 +37,7 @@ import init, {
 import { playModule, type ModulePlaybackHandle, type PlayerPosition } from './audio.ts';
 import { AnimationPlayback, type PlaybackState } from './animation.ts';
 
-export type Route = 'image' | 'animation' | 'audio' | 'unknown';
+export type Route = 'image' | 'animation' | 'audio' | 'archive' | 'unknown';
 
 /** Mirrors the shape wasm-bindgen's `Probed` exposes across the JS boundary. */
 export interface ProbeResult {
@@ -165,6 +165,43 @@ export function describeEntry(probed: ProbeResult | undefined, byteLength: numbe
   }
 
   return { route: 'unknown', label: 'unrecognised format', openable: false };
+}
+
+/**
+ * How deep this player goes into archives inside archives: one level, enough
+ * for a TOSEC download — a ZIP holding an Amiga disk image — and no further.
+ * A bound is needed, not just tidy: a ZIP can contain itself, and opening a
+ * lone entry automatically would otherwise never stop.
+ */
+export const MAX_NESTING = 1;
+
+/** A list label for an entry that is itself an archive or a disk image. */
+export function describeContainer(kind: string, count: number): EntryDescription {
+  const label =
+    kind === 'adf'
+      ? `an Amiga disk image, ${count} ${count === 1 ? 'file' : 'files'}`
+      : `a ZIP archive, ${count} ${count === 1 ? 'entry' : 'entries'}`;
+  return { route: 'archive', label, openable: true };
+}
+
+/**
+ * `bytes` opened as a container when they are an archive or a disk image —
+ * the core's own `Container.kind` decides, so this file never re-implements
+ * the sniffing — and `undefined` when they are a plain file or will not open.
+ * The caller owns what is returned and must free it.
+ */
+export function openNested(bytes: Uint8Array, name: string): Container | undefined {
+  let nested: Container;
+  try {
+    nested = new Container(bytes, name);
+  } catch {
+    return undefined;
+  }
+  if (nested.kind === 'plain') {
+    nested.free();
+    return undefined;
+  }
+  return nested;
 }
 
 // The core caps a container's resident bytes at 64 MiB — see
@@ -1024,7 +1061,7 @@ function hideArchiveList(): void {
  * everything downstream works from those locals, never from the freed
  * wasm object.
  */
-function openEntry(container: Container, path: string, file: File): void {
+function openEntry(container: Container, path: string, file: File, depth = 0): void {
   let bytes: Uint8Array;
   try {
     bytes = container.read(path);
@@ -1052,6 +1089,22 @@ function openEntry(container: Container, path: string, file: File): void {
     showAudioPlayer(bytes, path, format, certain);
   } else {
     hideAllPanels();
+    const nested = probed ? undefined : openNested(bytes, path);
+    if (!nested) {
+      return;
+    }
+    if (depth >= MAX_NESTING) {
+      nested.free();
+      report(`${path} is an archive inside an archive inside ${file.name} — this player opens one archive inside another, no deeper.`);
+      return;
+    }
+    // Going inside: the archive this entry came from is not needed any
+    // more, so a resident one is freed before the nested one takes its
+    // place. A single-entry outer archive is freed by openContainer().
+    if (container === currentContainer) {
+      freeContainer();
+    }
+    openContainer(nested, file, depth + 1, path);
   }
 }
 
@@ -1068,7 +1121,7 @@ function openEntry(container: Container, path: string, file: File): void {
  * once probed; a click re-reads them fresh from `container`, which stays
  * resident for exactly that.
  */
-function archiveEntryRow(container: Container, path: string, file: File): HTMLLIElement {
+function archiveEntryRow(container: Container, path: string, file: File, depth: number): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'archive-entry';
 
@@ -1077,7 +1130,18 @@ function archiveEntryRow(container: Container, path: string, file: File): HTMLLI
     const bytes = container.read(path);
     const probed = probe(bytes);
     description = describeEntry(probed, bytes.byteLength);
+    const recognised = probed !== undefined;
     probed?.free();
+    if (!recognised) {
+      const nested = openNested(bytes, path);
+      if (nested) {
+        description =
+          depth < MAX_NESTING
+            ? describeContainer(nested.kind, nested.entry_count)
+            : { route: 'unknown', label: 'an archive nested too deep to open', openable: false };
+        nested.free();
+      }
+    }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     description = { route: 'unknown', label: `couldn't be read: ${detail}`, openable: false };
@@ -1102,7 +1166,7 @@ function archiveEntryRow(container: Container, path: string, file: File): HTMLLI
       // replaced by a new drop — freeContainer() clears currentContainer
       // before this one could ever be read from again.
       if (currentContainer === container) {
-        openEntry(container, path, file);
+        openEntry(container, path, file, depth);
       }
     });
   } else {
@@ -1113,7 +1177,7 @@ function archiveEntryRow(container: Container, path: string, file: File): HTMLLI
   return li;
 }
 
-function renderArchiveList(container: Container, file: File): void {
+function renderArchiveList(container: Container, file: File, depth: number): void {
   const list = archiveListElement();
   if (!list) {
     return;
@@ -1125,7 +1189,7 @@ function renderArchiveList(container: Container, file: File): void {
     if (path === undefined) {
       break;
     }
-    rows.push(archiveEntryRow(container, path, file));
+    rows.push(archiveEntryRow(container, path, file, depth));
   }
 
   list.replaceChildren(...rows);
@@ -1145,7 +1209,7 @@ function renderArchiveList(container: Container, file: File): void {
  * it. The multi-entry case instead hands ownership to `currentContainer`,
  * kept resident until freeContainer() runs for the next drop.
  */
-function openContainer(container: Container, file: File): void {
+function openContainer(container: Container, file: File, depth = 0, label = file.name): void {
   hideArchiveList();
 
   const count = container.entry_count;
@@ -1158,7 +1222,7 @@ function openContainer(container: Container, file: File): void {
   // matters on every ordinary drop, not just archives.
   if (count === 0) {
     try {
-      report(`${file.name} is an empty archive — there's nothing inside to open.`);
+      report(`${label} is an empty archive — there's nothing inside to open.`);
       hideAllPanels();
     } finally {
       container.free();
@@ -1168,8 +1232,8 @@ function openContainer(container: Container, file: File): void {
 
   if (count === 1) {
     try {
-      const path = container.entry_path(0) ?? file.name;
-      openEntry(container, path, file);
+      const path = container.entry_path(0) ?? label;
+      openEntry(container, path, file, depth);
     } finally {
       container.free();
     }
@@ -1177,8 +1241,11 @@ function openContainer(container: Container, file: File): void {
   }
 
   currentContainer = container;
-  report(`That's an archive with ${count} entries — pick one below to open it.`);
-  renderArchiveList(container, file);
+  const what =
+    container.kind === 'adf' ? `an Amiga disk image with ${count} files` : `an archive with ${count} entries`;
+  const where = depth > 0 ? `${label}, inside ${file.name}, is` : "That's";
+  report(`${where} ${what} — pick one below to open it.`);
+  renderArchiveList(container, file, depth);
 }
 
 /**
