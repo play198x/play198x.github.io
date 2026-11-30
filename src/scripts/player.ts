@@ -28,13 +28,16 @@ import init, {
   ayMeta,
   sidMeta,
   probe,
+  wasmMemory,
+  Animation,
   Container,
   type DecodedImage,
   type ImageMeta,
 } from '@play198x/web';
 import { playModule, type ModulePlaybackHandle, type PlayerPosition } from './audio.ts';
+import { AnimationPlayback, type PlaybackState } from './animation.ts';
 
-export type Route = 'image' | 'audio' | 'unknown';
+export type Route = 'image' | 'animation' | 'audio' | 'unknown';
 
 /** Mirrors the shape wasm-bindgen's `Probed` exposes across the JS boundary. */
 export interface ProbeResult {
@@ -59,6 +62,10 @@ const IMAGE_FORMATS: Record<string, string> = {
   koala: 'a Commodore 64 Koala Paint image',
   'art-studio': 'a Commodore 64 Art Studio image',
   ilbm: 'an Amiga IFF ILBM image',
+};
+
+const ANIMATION_FORMATS: Record<string, string> = {
+  anim: 'an Amiga IFF ANIM animation',
 };
 
 const AUDIO_FORMATS: Record<string, string> = {
@@ -91,6 +98,14 @@ export function classify(probed: ProbeResult | undefined, byteLength: number): R
     return {
       route: 'image',
       message: `That's a ${byteLength}-byte file — ${qualifier}${imageName}. It'll draw to the canvas.`,
+    };
+  }
+
+  const animationName = ANIMATION_FORMATS[format];
+  if (animationName) {
+    return {
+      route: 'animation',
+      message: `That's a ${byteLength}-byte file — ${qualifier}${animationName}. It'll play on the canvas.`,
     };
   }
 
@@ -138,6 +153,11 @@ export function describeEntry(probed: ProbeResult | undefined, byteLength: numbe
   if (route === 'audio' && probed) {
     const qualifier = probed.confidence === 'certain' ? '' : 'probably ';
     return { route, label: `${qualifier}${AUDIO_FORMATS[probed.format]}`, openable: true };
+  }
+
+  if (route === 'animation' && probed) {
+    const qualifier = probed.confidence === 'certain' ? '' : 'probably ';
+    return { route, label: `${qualifier}${ANIMATION_FORMATS[probed.format]}`, openable: true };
   }
 
   if (probed) {
@@ -497,8 +517,7 @@ function audioElements() {
 // contract (exactly one fixed dimension, plus aspect-ratio) without a real
 // <canvas>. Not part of this module's public API for any other caller.
 export function drawImage(canvas: HTMLCanvasElement, image: DecodedImage): void {
-  canvas.width = image.width;
-  canvas.height = image.height;
+  sizeCanvas(canvas, image);
 
   const context = canvas.getContext('2d');
   if (!context) {
@@ -507,9 +526,19 @@ export function drawImage(canvas: HTMLCanvasElement, image: DecodedImage): void 
 
   const rgba = new Uint8ClampedArray(image.rgba);
   context.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
+}
 
-  const displayWidth = image.width * image.pixel_aspect_w;
-  const displayHeight = image.height * image.pixel_aspect_h;
+/** Size the canvas buffer in mode pixels and its CSS box from the pixel
+ * aspect: exactly one fixed dimension plus `aspect-ratio`, so the picture
+ * can still shrink on a narrow screen. Shared by stills and animations. */
+function sizeCanvas(
+  canvas: HTMLCanvasElement,
+  picture: { width: number; height: number; pixel_aspect_w: number; pixel_aspect_h: number },
+): void {
+  canvas.width = picture.width;
+  canvas.height = picture.height;
+  const displayWidth = picture.width * picture.pixel_aspect_w;
+  const displayHeight = picture.height * picture.pixel_aspect_h;
   canvas.style.width = `${displayWidth}px`;
   canvas.style.aspectRatio = `${displayWidth} / ${displayHeight}`;
 }
@@ -627,6 +656,7 @@ function decodeAndShow(bytes: Uint8Array, sourceLabel: string, format: string, i
   try {
     const image = decode_image(bytes, format);
     try {
+      disposeAnimation();
       drawImage(els.canvas, image);
       showMetadata(els, sourceLabel, identification, image);
     } finally {
@@ -648,6 +678,7 @@ function decodeAndShow(bytes: Uint8Array, sourceLabel: string, format: string, i
 }
 
 function hidePlayer(): void {
+  disposeAnimation();
   const { panel } = playerElements();
   if (panel) {
     panel.hidden = true;
@@ -1014,6 +1045,9 @@ function openEntry(container: Container, path: string, file: File): void {
   if (result.route === 'image' && format) {
     hideAudioPlayer();
     decodeAndShow(bytes, path, format, certain ? 'certain' : 'probable');
+  } else if (result.route === 'animation') {
+    hideAudioPlayer();
+    showAnimation(bytes, path);
   } else if (result.route === 'audio' && format) {
     showAudioPlayer(bytes, path, format, certain);
   } else {
@@ -1235,5 +1269,202 @@ export function wireFormatOverride(): void {
       return;
     }
     decodeAndShow(lastImage.bytes, lastImage.sourceLabel, override.value, 'manual');
+  });
+}
+
+// --- Animations --------------------------------------------------------------
+
+/** The animation on screen, or `undefined`. Owns its wasm `Animation` and
+ * its frame callback; disposeAnimation() frees both. */
+let currentAnimation: AnimationPlayback | undefined;
+
+/** Speeds offered for an animation, as frames per second over the jiffies
+ * (sixtieths of a second) each frame is held. Whole jiffies only: the
+ * machine counted time in vertical blanks, and these are the rates ShowANIM's
+ * `+#` option could ask for. */
+const ANIMATION_SPEEDS: ReadonlyArray<readonly [label: string, jiffies: number]> = [
+  ['60 frames a second', 1],
+  ['30 frames a second', 2],
+  ['20 frames a second', 3],
+  ['15 frames a second', 4],
+  ['12 frames a second', 5],
+  ['10 frames a second', 6],
+  ['6 frames a second', 10],
+  ['5 frames a second', 12],
+  ['2 frames a second', 30],
+  ['1 frame a second', 60],
+];
+
+const MODE_WORDS: Record<PlaybackState['mode'], string> = {
+  playing: 'Playing',
+  paused: 'Paused',
+  finished: 'Finished',
+};
+
+function animationElements() {
+  return {
+    controls: document.getElementById('anim-controls'),
+    play: document.getElementById('anim-play'),
+    restart: document.getElementById('anim-restart'),
+    loop: document.getElementById('anim-loop'),
+    speed: document.getElementById('anim-speed'),
+    speedNote: document.getElementById('anim-speed-note'),
+    position: document.getElementById('anim-position'),
+    status: document.getElementById('anim-status'),
+  };
+}
+
+/** Stop and free the animation on screen, if any, and hide its controls.
+ * Idempotent; called whenever anything replaces it. */
+function disposeAnimation(): void {
+  if (currentAnimation) {
+    currentAnimation.dispose();
+    currentAnimation = undefined;
+  }
+  const { controls } = animationElements();
+  if (controls) {
+    controls.hidden = true;
+  }
+}
+
+/** The core's message without its "the Anim decoder rejected the bytes: "
+ * preamble, which says nothing a visitor needs. The reason after it names
+ * the operation or feature that put the file outside what plays. */
+export function animationRefusal(message: string): string {
+  const reason = message.replace(/^.*?decoder rejected the bytes: /, '');
+  return `Couldn't play that animation: ${reason}`;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * Open `bytes` as an animation on Player.astro's canvas. It plays at once,
+ * except when the visitor asks for reduced motion: then it opens paused on
+ * its first frame and waits for Play.
+ */
+function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
+  const els = playerElements();
+  const anim = animationElements();
+  if (!els.panel || !els.canvas) {
+    return;
+  }
+  if (bytes.byteLength > Animation.maxInputBytes()) {
+    report(`That animation is ${describeSize(bytes.byteLength)} — this player only plays animations up to ${describeSize(Animation.maxInputBytes())}.`);
+    hidePlayer();
+    return;
+  }
+
+  let source: Animation;
+  try {
+    source = new Animation(bytes);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    report(animationRefusal(detail));
+    hidePlayer();
+    return;
+  }
+
+  disposeAnimation();
+  lastImage = undefined;
+  const canvas = els.canvas;
+  sizeCanvas(canvas, source);
+  const context = canvas.getContext('2d');
+
+  let image: ImageData | undefined;
+  const draw = () => {
+    if (!context) {
+      return;
+    }
+    // A view over the frame buffer in wasm memory, built once and reused:
+    // no copy per frame. Rebuilt if wasm memory has grown, which detaches it.
+    if (!image || image.data.buffer !== wasmMemory().buffer) {
+      const view = new Uint8ClampedArray(wasmMemory().buffer, source.rgbaPtr(), source.rgbaLen());
+      image = new ImageData(view, source.width, source.height);
+    }
+    context.putImageData(image, 0, 0);
+  };
+
+  if (els.source) els.source.textContent = sourceLabel || '(unnamed file)';
+  if (els.format) els.format.textContent = 'Amiga IFF ANIM animation';
+  if (els.dimensions) {
+    els.dimensions.textContent = `${source.width} × ${source.height} mode pixels, ${source.frameCount} frames`;
+  }
+  if (els.confidenceNote) els.confidenceNote.hidden = true;
+  if (els.overrideWrap) els.overrideWrap.hidden = true;
+  if (els.palette) els.palette.replaceChildren();
+
+  let lastMode: PlaybackState['mode'] | undefined;
+  const onState = (state: PlaybackState) => {
+    if (anim.position) anim.position.textContent = `Frame ${state.frame} of ${state.frames}`;
+    if (anim.play) anim.play.textContent = state.mode === 'playing' ? 'Pause' : 'Play';
+    // Announced only when the mode changes: the frame counter above is not
+    // a live region, or a screen reader would read every frame.
+    if (state.mode !== lastMode) {
+      lastMode = state.mode;
+      if (anim.status) anim.status.textContent = MODE_WORDS[state.mode];
+    }
+  };
+
+  const playback = new AnimationPlayback(
+    source,
+    draw,
+    {
+      request: (callback) => requestAnimationFrame(callback),
+      cancel: (handle) => cancelAnimationFrame(handle),
+    },
+    onState,
+  );
+  currentAnimation = playback;
+
+  const loop = anim.loop instanceof HTMLInputElement ? anim.loop.checked : true;
+  playback.setLoop(loop);
+
+  if (anim.speed instanceof HTMLSelectElement) {
+    const ownTiming = source.speedSet ? "The file's own timing" : 'Not set by the file (60 frames a second)';
+    anim.speed.replaceChildren(
+      ...[[ownTiming, 0] as const, ...ANIMATION_SPEEDS].map(([label, jiffies]) => {
+        const option = document.createElement('option');
+        option.value = String(jiffies);
+        option.textContent = label;
+        return option;
+      }),
+    );
+    anim.speed.value = '0';
+  }
+  if (anim.speedNote) anim.speedNote.hidden = source.speedSet;
+
+  if (anim.controls) anim.controls.hidden = false;
+  els.panel.hidden = false;
+  if (anim.play instanceof HTMLButtonElement) anim.play.disabled = source.frameCount <= 1;
+  if (anim.restart instanceof HTMLButtonElement) anim.restart.disabled = source.frameCount <= 1;
+
+  playback.setHidden(document.visibilityState === 'hidden');
+  if (!prefersReducedMotion()) {
+    playback.play();
+  }
+}
+
+/**
+ * Wire the animation transport. Called once, from Player.astro, at page
+ * load; each control acts on whichever animation is on screen when used.
+ */
+export function wireAnimationControls(): void {
+  const els = animationElements();
+  els.play?.addEventListener('click', () => currentAnimation?.toggle());
+  els.restart?.addEventListener('click', () => currentAnimation?.restart());
+  els.loop?.addEventListener('change', () => {
+    if (els.loop instanceof HTMLInputElement) currentAnimation?.setLoop(els.loop.checked);
+  });
+  els.speed?.addEventListener('change', () => {
+    if (els.speed instanceof HTMLSelectElement) {
+      currentAnimation?.setSpeed(Number.parseInt(els.speed.value, 10) || 0);
+    }
+  });
+  // A hidden tab stops the clock rather than letting frames pile up, and
+  // the time it was hidden is not played back when it shows again.
+  document.addEventListener('visibilitychange', () => {
+    currentAnimation?.setHidden(document.visibilityState === 'hidden');
   });
 }

@@ -117,6 +117,52 @@ function module_() {
 }
 
 /**
+ * A 16×8 one-plane Amiga ANIM with two operation-5 delta frames and no speed
+ * of its own (every `reltime` 0), so the speed note is shown and audited
+ * alongside the transport.
+ */
+function anim() {
+  const chunk = (id, payload) => {
+    const out = new Uint8Array(8 + payload.length + (payload.length % 2));
+    out.set(new TextEncoder().encode(id), 0);
+    new DataView(out.buffer).setUint32(4, payload.length);
+    out.set(payload, 8);
+    return out;
+  };
+  const cat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+  const form = (kind, children) => chunk('FORM', cat(new TextEncoder().encode(kind), children));
+  const bmhd = new Uint8Array(20);
+  const view = new DataView(bmhd.buffer);
+  view.setUint16(0, 16);
+  view.setUint16(2, 8);
+  bmhd[8] = 1;
+  bmhd[14] = 10;
+  bmhd[15] = 11;
+  view.setUint16(16, 16);
+  view.setUint16(18, 8);
+  const parts = [
+    form('ILBM', cat(chunk('BMHD', bmhd), chunk('CMAP', new Uint8Array([0, 0, 0, 255, 255, 255])), chunk('BODY', new Uint8Array(16)))),
+  ];
+  for (let n = 1; n < 3; n += 1) {
+    const anhd = new Uint8Array(40);
+    anhd[0] = 5;
+    const dlta = new Uint8Array(64 + 5);
+    new DataView(dlta.buffer).setUint32(0, 64);
+    dlta.set([1, 0, 1, 0xff, 0], 64);
+    parts.push(form('ILBM', cat(chunk('ANHD', anhd), chunk('DLTA', dlta))));
+  }
+  return form('ANIM', cat(...parts));
+}
+
+/**
  * The states this sweep drives the page through, beyond simply loading it.
  * Each names a panel that is `hidden` until an interaction reveals it, and the
  * whole sequence runs only on a route that actually has the drop target — if
@@ -226,6 +272,13 @@ const PLAYER_STATES = [
     name: 'image dropped',
     reveals: '#player-panel',
     act: (page) => drop(page, 'sweep.scr', screen()),
+  },
+  {
+    // The transport, loop, speed control and speed note exist only for an
+    // animation, so this is the one state that audits them.
+    name: 'animation dropped',
+    reveals: '#anim-controls',
+    act: (page) => drop(page, 'sweep.anim', anim()),
   },
   {
     name: 'module dropped',

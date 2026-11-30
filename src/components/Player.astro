@@ -46,6 +46,36 @@
       role="img"
       aria-label="The picture's palette, in hardware colour order"
     ></div>
+
+    <!-- Shown only for an Amiga ANIM. The transport plays, pauses and
+         restarts; there is no seek bar, because the decoder keeps two frames,
+         not the whole animation, so the way back is restart. Many files set
+         no speed of their own — on the original disks it was given on the
+         player's command line — so the speed control is offered, and called
+         out when the file leaves it unset. -->
+    <div id="anim-controls" class="anim-controls" hidden>
+      <div class="anim-buttons">
+        <button id="anim-play" type="button" class="audio-play-button">Play</button>
+        <button id="anim-restart" type="button" class="audio-play-button">Restart</button>
+      </div>
+      <label class="anim-loop">
+        <input id="anim-loop" type="checkbox" checked />
+        Loop
+      </label>
+      <div class="anim-speed-wrap">
+        <label class="player-override-label" for="anim-speed">Speed</label>
+        <select id="anim-speed" class="player-override"></select>
+      </div>
+      <p id="anim-speed-note" class="player-confidence-note" hidden>
+        This file doesn’t set its own speed, so it plays at 60 frames a second. On the original
+        disks the speed came from the command that played it; pick one above if it runs too fast.
+      </p>
+      <!-- Not a live region: it changes every frame, and a screen reader
+           would read every one. The status below announces changes of
+           state instead. -->
+      <p id="anim-position" class="audio-position"></p>
+      <p id="anim-status" class="audio-status" role="status"></p>
+    </div>
   </div>
 </section>
 
@@ -101,10 +131,11 @@
 </section>
 
 <script>
-  import { wireFormatOverride, wireAudioPlayer } from '../scripts/player';
+  import { wireFormatOverride, wireAudioPlayer, wireAnimationControls } from '../scripts/player';
 
   wireFormatOverride();
   wireAudioPlayer();
+  wireAnimationControls();
 </script>
 
 <style>
@@ -245,6 +276,28 @@
     opacity: 0.6;
   }
 
+  .anim-controls {
+    display: flex;
+    flex-direction: column;
+    gap: var(--h-space-3);
+  }
+  .anim-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--h-space-2);
+  }
+  .anim-loop {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--h-space-2);
+    font-size: var(--h-text-small);
+    line-height: var(--h-lh-small);
+  }
+  .anim-speed-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: var(--h-space-2);
+  }
   .audio-samples {
     font-size: var(--h-text-small);
     line-height: var(--h-lh-small);
