@@ -23,17 +23,20 @@ const { title, description, canonical } = Astro.props;
 
 /* No nav items. The kit's nav takes a site's information architecture as
  * props, and this site has one page — a single item labelled with the site's
- * own name, sitting beside the plate that already says it, is a link to where
+ * own name, sitting beside the wordmark that already says it, is a link to where
  * the reader is. It comes back the moment there is a second page. */
 const items = [];
 ---
 
 <!doctype html>
-<!-- data-tint carries the project colour as an ambient ground, at the
-     ceilings fixed in the kit's tokens.css. See family-visual-identity.md §3b. -->
-<html lang="en" data-tint="play">
+<!-- data-project gives the page its project colour: the bar under the masthead
+     and the spot ink. See family-visual-identity.md §3 and §7. -->
+<html lang="en" data-project="play">
   <head>
     <meta charset="utf-8" />
+    <!-- A browser fixes layer order at the first mention, so this comes before
+         any stylesheet: site element defaults, then the kit's components. -->
+    <style is:inline>@layer base, kit-components;</style>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <title>{title}</title>
@@ -62,7 +65,7 @@ const items = [];
     <meta name="twitter:description" content={description} />
   </head>
   <body>
-    <SiteNav prefix="play" project="play" items={items} />
+    <SiteNav look="masthead" prefix="play" project="play" items={items} />
     <main>
       <slot />
     </main>
