@@ -33,20 +33,22 @@
 }
 
 :root {
-  color-scheme: light dark;
-
   /* The page's outer width. Not a family token: the kit ships components, not
    * layouts, so how wide a site runs is the site's decision. */
   --container: 1120px;
 
   /* The kit's nav and footer inset themselves with --h-inset. Left alone they
-   * sit a few pixels inside .container and the nav plate misses the hero
+   * sit a few pixels inside .container and the nav wordmark misses the hero
    * beneath it. Overriding it to the container's own gutter lines the two up
    * at every width: the max() keeps the small-screen gutter when the viewport
    * is narrower than the container. */
   --h-inset: max(var(--h-space-4), calc((100vw - var(--container)) / 2 + var(--h-space-4)));
 }
 
+/* Element defaults sit in a layer below the kit's components, so a bare `a`
+ * rule here cannot restyle the shared masthead. The order is fixed in
+ * BaseLayout's first <style>. */
+@layer base {
 body {
   margin: 0;
   background: var(--h-page);
@@ -92,6 +94,7 @@ p {
 
 a {
   color: var(--h-accent-ink);
+}
 }
 
 /* ---- Layout -------------------------------------------------------------
