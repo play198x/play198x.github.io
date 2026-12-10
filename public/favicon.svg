@@ -3,11 +3,11 @@
     Hand-authored, not exported from the 198x-ui kit: `_198x-ui/` (the shared
     wordmark source) is git-ignored and fetched at build time, so nothing
     from it can be committed into this repo — see
-    198x/decisions/publishing-third-party-imagery.md and this repo's own
+    the umbrella's decision *Publish third-party imagery by class, and prefer the artefact we made ourselves* (private) and this repo's own
     launch-blockers report. This tile instead applies the family's own
     committed visual-identity decision directly: the plate's constant house-
     brown frame, and Play198x's project colour, both taken from
-    198x/decisions/family-visual-identity.md (fill #5b6c00, frame #3a2c1f,
+    the umbrella's decision *the family visual identity — a manual, a magazine voice, and one spot ink per page* (private): fill #5b6c00, frame #3a2c1f,
     cream ink #faf8f2) — nothing here is copied from a fetched artefact.
 
     At favicon sizes the family's own spec calls for the plate's compact
