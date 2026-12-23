@@ -21,11 +21,11 @@ interface Props {
 
 const { title, description, canonical } = Astro.props;
 
-/* No nav items. The kit's nav takes a site's information architecture as
- * props, and this site has one page — a single item labelled with the site's
- * own name, sitting beside the wordmark that already says it, is a link to where
- * the reader is. It comes back the moment there is a second page. */
-const items = [];
+const here = new URL(canonical).pathname;
+const items = [
+  { label: 'Player', href: '/' },
+  { label: 'What it opens', href: '/formats/' },
+].map((item) => ({ ...item, current: item.href === here }));
 ---
 
 <!doctype html>

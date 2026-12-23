@@ -1,0 +1,171 @@
+; Fog Signal: an original tune for the C64's SID, and the player for it.
+; Voice 1 has the tune, voice 2 a broken chord, voice 3 the bass and the horn.
+
+        * = $1000
+        jmp init
+        jmp play
+
+SID     = $d400
+SPEED   = 7             ; frames to a step
+ptr     = $fb           ; where this step is, in whichever list
+
+init    ldx #$18
+        lda #0
+clear   sta SID,x
+        dex
+        bpl clear
+        sta step
+        sta step+1
+        sta frame
+        sta pulse
+        lda #1
+        sta wait
+        ldx #setend-setup-1
+set     ldy setup,x     ; register number, then value
+        dex
+        lda setup,x
+        sta SID,y
+        dex
+        bpl set
+        rts
+
+; value, register
+setup   !byte $49,$05, $a8,$06          ; voice 1: slow start, held
+        !byte $08,$0c, $46,$0d          ; voice 2: a short pluck
+        !byte $1a,$13, $89,$14          ; voice 3: soft bass
+        !byte $04,$0a, $f4,$17, $1f,$18 ; bass through the low-pass filter
+setend
+
+play    dec wait
+        bne effects
+        lda #SPEED
+        sta wait
+        jsr newstep
+
+; Every frame: move the pulse widths and the filter, and spin the chord.
+effects inc pulse
+        lda pulse
+        asl
+        sta SID+$02
+        lda pulse
+        bpl up
+        eor #$ff
+up      lsr
+        lsr
+        lsr
+        lsr
+        clc
+        adc #3
+        sta SID+$03
+        lda pulse
+        and #$7f
+        cmp #$40
+        bcc rising
+        eor #$7f
+rising  lsr
+        clc
+        adc #$0c
+        sta SID+$16
+
+        ldx frame
+        inx
+        cpx #3
+        bne spun
+        ldx #0
+spun    stx frame
+        lda root
+        bmi major
+        clc
+        adc minors,x
+        bne sound
+major   and #$7f
+        clc
+        adc majors,x
+sound   tax
+        lda freqlo,x
+        sta SID+$07
+        lda freqhi,x
+        sta SID+$08
+        rts
+
+minors  !byte 0,3,7
+majors  !byte 0,4,7
+
+newstep lda #<lead
+        ldy #>lead
+        jsr fetch
+        beq v2
+        cmp #1
+        bne tune
+        lda #$40        ; let go
+        sta SID+$04
+        bne v2
+tune    tax
+        lda freqlo,x
+        sta SID+$00
+        lda freqhi,x
+        sta SID+$01
+        lda #$40
+        sta SID+$04
+        lda #$41
+        sta SID+$04
+
+v2      lda #<chord
+        ldy #>chord
+        jsr fetch
+        beq v3
+        sta root
+        lda #$40
+        sta SID+$0b
+        lda #$41
+        sta SID+$0b
+        lda #0
+        sta frame
+
+v3      lda #<bass
+        ldy #>bass
+        jsr fetch
+        beq next
+        tax
+        lda freqlo,x
+        sta SID+$0e
+        lda freqhi,x
+        sta SID+$0f
+        lda #$20
+        sta SID+$12
+        lda #$21
+        sta SID+$12
+
+next    inc step
+        bne ended
+        inc step+1
+ended   lda step
+        cmp #<STEPS
+        bne done
+        lda step+1
+        cmp #>STEPS
+        bne done
+        lda #<48        ; round again, past the opening
+        sta step
+        lda #0
+        sta step+1
+done    rts
+
+; A and Y hold a list's address. Returns the byte for this step.
+fetch   clc
+        adc step
+        sta ptr
+        tya
+        adc step+1
+        sta ptr+1
+        ldy #0
+        lda (ptr),y
+        rts
+
+step    !byte 0,0
+wait    !byte 0
+frame   !byte 0
+pulse   !byte 0
+root    !byte 0
+
+        !source "build/fog-notes.a"

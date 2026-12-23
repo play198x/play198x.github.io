@@ -1,0 +1,766 @@
+---
+/**
+ * The player: a shelf of files on the left, and whatever is open on the right.
+ *
+ * A file can be dropped anywhere on the page, or chosen with the button, which
+ * is the route for a keyboard, a touch screen or a screen reader. Both reach
+ * the same onFile() in src/scripts/player.ts, which also fills in everything
+ * here that starts out empty or hidden.
+ *
+ * The files on the shelf were made for this page (see media/README.md). No one
+ * else's work is ever added to it: docs/specs/2026-08-26-website-design.md.
+ */
+const shelf = [
+  { file: 'keepers-watch.mod', name: 'Keeper’s Watch', kind: 'Amiga ProTracker tune' },
+  { file: 'fog-signal.sid', name: 'Fog Signal', kind: 'Commodore 64 SID tune' },
+  { file: 'lighthouse.anim', name: 'Lighthouse', kind: 'Amiga animation' },
+  { file: 'moonrise.scr', name: 'Moonrise', kind: 'ZX Spectrum screen' },
+  { file: 'sunset.ilbm', name: 'Sunset', kind: 'Amiga picture' },
+];
+---
+
+<div id="drop-target" class="deck">
+  <div class="deck-shelf">
+    <div class="picker">
+      <input id="file-picker" class="picker-input" type="file" />
+      <label class="picker-label" for="file-picker">Open a file</label>
+      <p class="picker-hint">or drop one anywhere on this page</p>
+    </div>
+
+    <p id="drop-target-status" class="deck-status" role="status"></p>
+
+    <h2 id="archive-heading" class="shelf-heading" hidden></h2>
+    <ul id="archive-entries" class="shelf-list shelf-archive" hidden></ul>
+
+    <h2 class="shelf-heading">Made for this page</h2>
+    <ul class="shelf-list">
+      {
+        shelf.map(({ file, name, kind }) => (
+          <li>
+            <button type="button" class="shelf-button" data-demo={`/demo/${file}`}>
+              <span class="shelf-name">{name}</span> <span class="shelf-kind">{kind}</span>
+            </button>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+
+  <div class="deck-stage">
+    <noscript>
+      <p class="deck-noscript">The player needs JavaScript to run.</p>
+    </noscript>
+
+    <section id="audio-player-panel" class="panel" aria-label="Tune" hidden>
+      <div class="transport">
+        <button id="audio-play-button" type="button" class="play">Play</button>
+        <div class="transport-about">
+          <p id="audio-title" class="panel-title" hidden></p>
+          <p id="audio-name" class="panel-name"></p>
+          <p id="audio-by" class="panel-by" hidden></p>
+        </div>
+        <div id="audio-song-wrap" class="field" hidden>
+          <label for="audio-song">Song</label>
+          <select id="audio-song"></select>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <input id="tune-slider" class="slider" type="range" min="0" value="0" aria-label="Position in the tune" />
+        <p id="tune-time" class="timeline-time"></p>
+      </div>
+      <p id="audio-status" class="panel-error" role="alert"></p>
+
+      <ul id="tune-strips" class="strips" aria-label="Channels"></ul>
+
+      <div class="tune-body">
+        <div id="tune-pattern" class="pattern" aria-hidden="true"></div>
+        <div id="audio-samples" class="samples" hidden>
+          <h3 class="samples-heading">Samples</h3>
+          <ol id="audio-sample-list" class="samples-list" tabindex="0" aria-label="Samples"></ol>
+        </div>
+      </div>
+
+      <dl class="facts">
+        <div>
+          <dt id="audio-title-label" class="visually-hidden" hidden>Title</dt>
+          <dt>Format</dt>
+          <dd id="audio-format"></dd>
+        </div>
+        <div>
+          <dt>Length</dt>
+          <dd id="audio-length"></dd>
+        </div>
+        <div>
+          <dt>Voices</dt>
+          <dd id="audio-voices"></dd>
+        </div>
+        <div>
+          <dt>Now at</dt>
+          <dd id="audio-position"></dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="player-panel" class="panel" aria-label="Picture" hidden>
+      <div class="screen"><canvas id="player-canvas" class="player-canvas" role="img" aria-label="The open picture"></canvas></div>
+
+      <div id="anim-controls" class="anim-controls" hidden>
+        <button id="anim-play" type="button" class="play">Play</button>
+        <button id="anim-restart" type="button" class="quiet-button">Restart</button>
+        <label class="field field-check"><input id="anim-loop" type="checkbox" checked /> Loop</label>
+        <div class="field">
+          <label for="anim-speed">Speed</label>
+          <select id="anim-speed"></select>
+        </div>
+        <p class="anim-where">
+          <span id="anim-position"></span>
+          <span id="anim-status" role="status"></span>
+        </p>
+        <p id="anim-speed-note" class="panel-note" hidden>
+          This file doesn’t give a speed, because the program that showed it chose one. Pick another
+          if this looks wrong.
+        </p>
+      </div>
+
+      <dl class="facts">
+        <div>
+          <dt>File</dt>
+          <dd id="player-source"></dd>
+        </div>
+        <div>
+          <dt>Format</dt>
+          <dd id="player-format"></dd>
+        </div>
+        <div>
+          <dt>Size</dt>
+          <dd id="player-dimensions"></dd>
+        </div>
+      </dl>
+      <div id="player-palette" class="palette" role="img" aria-label="The picture's palette, in hardware colour order"></div>
+      <p id="player-confidence-note" class="panel-note" hidden></p>
+      <div id="player-override-wrap" class="field" hidden>
+        <label for="player-override">Draw it as</label>
+        <select id="player-override"></select>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+  import { wireDeck, wireFormatOverride, wireAudioPlayer, wireAnimationControls } from '../scripts/player';
+
+  wireFormatOverride();
+  wireAudioPlayer();
+  wireAnimationControls();
+  wireDeck();
+</script>
+
+<!-- Global, because the script builds much of what these rules dress. -->
+<style is:global>
+  .deck {
+    --deck: #161616;
+    --deck-raised: #242424;
+    --deck-line: #3c3c3c;
+    --deck-ink: #f3f3ee;
+    --deck-soft: #b9b9b1;
+    --deck-lit: var(--h-display-play);
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    background: var(--deck);
+    color: var(--deck-ink);
+    color-scheme: dark;
+    font-family: var(--h-font-ui);
+    font-size: var(--h-text-small);
+    line-height: var(--h-lh-small);
+  }
+
+  .deck.is-active {
+    outline: 4px solid var(--deck-lit);
+    outline-offset: 4px;
+  }
+
+  .deck :focus-visible {
+    outline: 2px solid var(--deck-lit);
+    outline-offset: 2px;
+  }
+
+  .deck h2,
+  .deck h3 {
+    color: var(--deck-ink);
+    font-size: var(--h-text-small);
+    line-height: var(--h-lh-small);
+    letter-spacing: 0;
+    font-weight: var(--h-weight-minor);
+  }
+
+  .deck ul,
+  .deck ol,
+  .deck dl,
+  .deck dd {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* ---- The shelf ---- */
+  .deck-shelf {
+    display: flex;
+    flex-direction: column;
+    gap: var(--h-space-2);
+    min-width: 0;
+    padding: var(--h-space-4) 0;
+    border-right: 1px solid var(--deck-line);
+  }
+
+  .picker,
+  .shelf-heading,
+  .deck-status {
+    padding-inline: var(--h-space-4);
+  }
+
+  .shelf-heading {
+    margin-top: var(--h-space-4) !important;
+    overflow-wrap: anywhere;
+  }
+
+  .deck-status:empty,
+  .panel-error:empty {
+    display: none;
+  }
+
+  /* The input keeps the keyboard and the screen reader; the label is what
+     shows, because the browser's own button can't be dressed. */
+  .picker-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .picker-label {
+    display: block;
+    padding: var(--h-space-3) var(--h-space-4);
+    background: var(--deck-lit);
+    color: #161616;
+    font-weight: var(--h-weight-minor);
+    text-align: center;
+    cursor: pointer;
+  }
+
+  .picker-label:hover {
+    background: #dfe86c;
+  }
+
+  .picker-input:focus-visible + .picker-label {
+    outline: 2px solid var(--deck-ink);
+    outline-offset: 2px;
+  }
+
+  .picker-hint {
+    margin-top: var(--h-space-2);
+    color: var(--deck-soft);
+    font-size: var(--h-text-micro);
+    line-height: var(--h-lh-micro);
+  }
+
+  .shelf-archive {
+    max-height: 24rem;
+    overflow-y: auto;
+  }
+
+  .shelf-button {
+    display: block;
+    width: 100%;
+    padding: var(--h-space-2) var(--h-space-4);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .shelf-button:focus-visible {
+    outline-offset: -2px !important;
+  }
+
+  .shelf-button:hover {
+    background: var(--deck-raised);
+  }
+
+  .shelf-button[aria-current] {
+    background: var(--deck-raised);
+    color: var(--deck-lit);
+  }
+
+  .shelf-button:disabled {
+    background: none;
+    color: #929289;
+    cursor: default;
+  }
+
+  .shelf-name,
+  .shelf-kind {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .shelf-kind {
+    color: var(--deck-soft);
+    font-size: var(--h-text-micro);
+    line-height: var(--h-lh-micro);
+  }
+
+  .shelf-button:disabled .shelf-kind {
+    color: inherit;
+  }
+
+  /* ---- The stage ---- */
+  .deck-stage {
+    min-width: 0;
+    /* Close to a tune's own height, so the page below stays put while the
+       first one loads. */
+    min-height: 44rem;
+    padding: var(--h-space-6);
+    box-sizing: border-box;
+  }
+
+  .panel {
+    display: grid;
+    gap: var(--h-space-4);
+  }
+
+  .transport {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--h-space-4);
+  }
+
+  .transport-about {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .panel-title,
+  .panel-title[hidden] + .panel-name {
+    color: var(--deck-ink);
+    font-size: var(--h-text-h4);
+    line-height: var(--h-lh-h4);
+    font-weight: var(--h-weight-major);
+  }
+
+  .panel-name,
+  .panel-by {
+    color: var(--deck-soft);
+  }
+
+  .play,
+  .quiet-button,
+  .strip-button {
+    border: 0;
+    border-radius: 0;
+    font: inherit;
+    font-weight: var(--h-weight-minor);
+    cursor: pointer;
+  }
+
+  .play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--h-space-3);
+    min-width: 7.5rem;
+    min-height: 3rem;
+    padding: 0 var(--h-space-4);
+    background: var(--deck-lit);
+    color: #161616;
+  }
+
+  .play::before {
+    width: 0.875rem;
+    height: 0.875rem;
+    background: currentColor;
+    clip-path: polygon(8% 0, 100% 50%, 8% 100%);
+    content: '';
+  }
+
+  .play[data-playing='true']::before {
+    clip-path: polygon(0 0, 36% 0, 36% 100%, 64% 100%, 64% 0, 100% 0, 100% 100%, 0 100%);
+  }
+
+  .play:hover {
+    background: #dfe86c;
+  }
+
+  .play:disabled {
+    background: var(--deck-line);
+    color: var(--deck-ink);
+    cursor: default;
+  }
+
+  .quiet-button {
+    min-height: 3rem;
+    padding: 0 var(--h-space-4);
+    background: var(--deck-raised);
+    color: var(--deck-ink);
+  }
+
+  .quiet-button:hover,
+  .strip-button:hover {
+    background: var(--deck-line);
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    gap: var(--h-space-2);
+  }
+
+  .field select {
+    max-width: 16rem;
+    min-height: 2.5rem;
+    padding: 0 var(--h-space-2);
+    border: 1px solid #7d7d76;
+    border-radius: 0;
+    background: var(--deck);
+    color: var(--deck-ink);
+    font: inherit;
+  }
+
+  .field input,
+  .slider {
+    accent-color: var(--deck-lit);
+  }
+
+  .timeline {
+    display: flex;
+    align-items: center;
+    gap: var(--h-space-4);
+  }
+
+  .slider {
+    flex: 1;
+    min-width: 0;
+    height: 1.5rem;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .timeline-time,
+  .strip-note,
+  .strip-sample,
+  .pattern,
+  .samples-list {
+    font-family: var(--h-font-mono);
+    font-size: var(--h-text-micro);
+    line-height: var(--h-lh-micro);
+    font-variant-numeric: tabular-nums;
+    /* The face joins characters like -- and ##, which a pattern is full of. */
+    font-variant-ligatures: none;
+  }
+
+  /* ---- The channels ---- */
+  .strips {
+    display: grid;
+    grid-template-columns: repeat(var(--voices, 4), minmax(0, 1fr));
+    gap: var(--h-space-2);
+  }
+
+  .strip {
+    display: grid;
+    gap: var(--h-space-1);
+    padding: var(--h-space-3);
+    background: var(--deck-raised);
+  }
+
+  .strip-head {
+    display: flex;
+    justify-content: space-between;
+    color: var(--deck-soft);
+  }
+
+  .strip-note {
+    color: var(--deck-ink);
+  }
+
+  .strip-trace {
+    display: block;
+    width: 100%;
+    height: 4rem;
+    color: var(--deck-lit);
+  }
+
+  .is-tall .strip-trace {
+    height: 14rem;
+  }
+
+  .is-tall .strip-sample {
+    display: none;
+  }
+
+  .strip-sample {
+    height: 1.25rem;
+    overflow: hidden;
+    color: var(--deck-soft);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .strip-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--h-space-1);
+  }
+
+  .strip-button {
+    min-height: 2rem;
+    padding: 0;
+    background: var(--deck);
+    color: var(--deck-ink);
+    font-size: var(--h-text-micro);
+  }
+
+  .strip-button[aria-pressed='true'] {
+    background: var(--deck-ink);
+    color: #161616;
+  }
+
+  /* ---- The pattern and the samples ---- */
+  .tune-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--h-space-6);
+  }
+
+  .pattern-row {
+    display: grid;
+    grid-template-columns: 2.25rem repeat(4, minmax(0, 1fr));
+    min-height: 1.25rem;
+    white-space: pre;
+  }
+
+  .pattern-number {
+    color: var(--deck-soft);
+    padding-left: var(--h-space-1);
+  }
+
+  .pattern-cell.is-empty {
+    color: #92928a;
+  }
+
+  .pattern-row.is-beat {
+    background: #1f1f1f;
+  }
+
+  .pattern-row.is-heard {
+    background: var(--deck-lit);
+    color: #161616;
+  }
+
+  .is-heard .pattern-number,
+  .is-heard .pattern-cell.is-empty {
+    color: #161616;
+  }
+
+  .samples {
+    width: 13.5rem;
+  }
+
+  .samples-list {
+    height: 17.5rem;
+    margin-top: var(--h-space-1) !important;
+    overflow-y: auto;
+    counter-reset: sample;
+  }
+
+  .samples-list li {
+    min-height: 1.25rem;
+    counter-increment: sample;
+    white-space: pre;
+  }
+
+  .samples-list li::before {
+    margin-right: var(--h-space-2);
+    color: var(--deck-soft);
+    content: counter(sample, decimal-leading-zero);
+  }
+
+  .samples-list .is-sounding {
+    color: var(--deck-lit);
+  }
+
+  /* ---- Pictures ---- */
+  .screen {
+    display: grid;
+    place-items: center;
+    min-height: 26rem;
+    background: #000;
+  }
+
+  .player-canvas {
+    max-width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+
+  .anim-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--h-space-4);
+  }
+
+  .anim-where {
+    display: flex;
+    gap: var(--h-space-3);
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .anim-where #anim-status {
+    color: var(--deck-soft);
+  }
+
+  .palette {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .palette span {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--h-space-2) var(--h-space-8);
+  }
+
+  .facts dt {
+    color: var(--deck-soft);
+    font-size: var(--h-text-micro);
+    line-height: var(--h-lh-micro);
+  }
+
+  .facts dd::first-letter {
+    text-transform: uppercase;
+  }
+
+  .facts dd {
+    overflow-wrap: anywhere;
+  }
+
+  .panel-note {
+    flex-basis: 100%;
+    max-width: 65ch;
+    color: var(--deck-soft);
+  }
+
+  .panel-error {
+    padding: var(--h-space-3);
+    background: #5c1512;
+    color: #fff;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  @media (max-width: 68rem) {
+    .tune-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .samples {
+      width: auto;
+    }
+
+    .samples-list {
+      height: auto;
+      columns: 14rem;
+    }
+  }
+
+  @media (max-width: 52rem) {
+    .deck {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .deck-stage {
+      min-height: 0;
+    }
+
+    /* The shelf lies flat above the player, so both are in reach. */
+    .deck-shelf {
+      border-bottom: 1px solid var(--deck-line);
+      border-right: 0;
+    }
+
+    .shelf-heading {
+      margin-top: var(--h-space-2) !important;
+    }
+
+    .shelf-list:not(.shelf-archive) {
+      display: flex;
+      overflow-x: auto;
+      padding-inline: var(--h-space-1) !important;
+    }
+
+    .shelf-list:not(.shelf-archive) .shelf-button {
+      width: max-content;
+      padding-inline: var(--h-space-3);
+    }
+  }
+
+  @media (max-width: 40rem) {
+    .deck-stage {
+      padding: var(--h-space-4);
+    }
+
+    .strips {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* Three voices share a row, with their buttons one above the other. */
+    .strips.is-tall {
+      grid-template-columns: repeat(var(--voices), minmax(0, 1fr));
+    }
+
+    .is-tall .strip {
+      padding: var(--h-space-2);
+    }
+
+    .is-tall .strip-buttons {
+      grid-template-columns: 1fr;
+    }
+
+    .is-tall .strip-trace {
+      height: 6rem;
+    }
+
+    .pattern {
+      font-size: 0.6875rem;
+    }
+
+    .pattern-row {
+      grid-template-columns: 1.5rem repeat(4, minmax(0, 1fr));
+    }
+
+    .pattern-number {
+      padding-left: 0;
+    }
+
+    .screen {
+      min-height: 0;
+    }
+  }
+</style>

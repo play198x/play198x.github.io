@@ -88,10 +88,10 @@ test('a dropped multi-song .ay offers its songs and plays the chosen one', async
       assert.match(options[1], /In-Game/, `expected the file's song names, got "${options[1]}"`);
 
       // All four songs of this file declare SongLength 0, which means "not
-      // stated" rather than "zero seconds", so the panel shows the file size
+      // stated" rather than "zero seconds", so the panel says so
       // instead of printing a duration the file never claimed.
       const length = await audioPanel.locator('#audio-length').textContent();
-      assert.match(length ?? '', /KiB/, `an undeclared length should fall back to a size, got "${length}"`);
+      assert.equal(length, 'not given by the file');
 
       await page.locator('#audio-play-button').click();
 
