@@ -90,8 +90,8 @@ test('a ZIP holding several disks lists them, and a disk opens from the list', a
     await drop(page, 'set.zip', storedZip([{ name: 'Disk 1.adf', bytes: one }, { name: 'Disk 2.adf', bytes: two }]));
     const rows = page.locator('#archive-entries .archive-entry-button');
     await rows.first().waitFor({ timeout: 10_000 });
-    assert.match((await rows.nth(0).textContent()) ?? '', /Disk 1\.adf — an Amiga disk image, 1 file/);
-    assert.match((await rows.nth(1).textContent()) ?? '', /Disk 2\.adf — an Amiga disk image, 2 files/);
+    assert.match((await rows.nth(0).textContent()) ?? '', /Disk 1\.adf an Amiga disk image, 1 file/);
+    assert.match((await rows.nth(1).textContent()) ?? '', /Disk 2\.adf an Amiga disk image, 2 files/);
     assert.equal(await rows.nth(0).isEnabled(), true);
     await rows.nth(0).click();
     await page.locator('#player-source').filter({ hasText: 'one.anim' }).waitFor({ timeout: 10_000 });

@@ -1,2 +1,3 @@
 /
+/formats/
 /sitemap-index.xml

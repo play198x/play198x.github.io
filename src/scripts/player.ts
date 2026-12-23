@@ -1,21 +1,21 @@
 // Takes a file — dropped or picked, it makes no difference — and says what
-// it is. Both DropTarget.astro's drag-and-drop zone and its file picker call
+// it is. Both Deck.astro's drag-and-drop zone and its file picker call
 // onFile() with the same File object; the picker is the accessible path
 // (keyboard, touch, screen reader), not a fallback bolted on afterwards.
 //
 // Task 5 added the image path: a file that classifies as `image` is decoded
-// and drawn to Player.astro's canvas, with its metadata and a manual format
+// and drawn to Deck.astro's canvas, with its metadata and a manual format
 // override shown beside it.
 //
 // Task 6 adds the container path: every dropped file is opened as a
 // `Container` — a plain file is a container of exactly one entry, a ZIP or
 // an Amiga ADF disk image is a container of many. A single entry may open
-// directly; several are listed in DropTarget.astro's entry list for the
+// directly; several are listed in Deck.astro's entry list for the
 // visitor to pick from, each one probed so the list says what it is, with
 // what cannot be opened greyed out rather than hidden.
 //
 // Task 8 adds the audio path: a ProTracker entry is now openable. Opening
-// one shows its name and size beside a Play control in Player.astro's audio
+// one shows its name and size beside a Play control in Deck.astro's audio
 // panel — it does not start an `AudioContext` until that control is
 // pressed, because browsers refuse to let one produce sound outside a user
 // gesture. Everything past that click is src/scripts/audio.ts's job; this
@@ -33,8 +33,11 @@ import init, {
   Container,
   type DecodedImage,
   type ImageMeta,
+  Player,
+  modulePatterns,
 } from '@play198x/web';
 import { playModule, type ModulePlaybackHandle, type PlayerPosition } from './audio.ts';
+import { TuneView } from './tune-view.ts';
 import { AnimationPlayback, type PlaybackState } from './animation.ts';
 
 export type Route = 'image' | 'animation' | 'audio' | 'archive' | 'unknown';
@@ -123,7 +126,7 @@ export function classify(probed: ProbeResult | undefined, byteLength: number): R
   };
 }
 
-/** What one row in DropTarget.astro's archive entry list shows and whether
+/** What one row in Deck.astro's archive entry list shows and whether
  * it can be clicked. */
 export interface EntryDescription {
   route: Route;
@@ -313,7 +316,7 @@ function report(message: string): void {
 type Identification = 'certain' | 'probable' | 'manual';
 
 /** The last successfully decoded entry's bytes and the label it was read
- * from, kept so the format-override <select> in Player.astro can re-decode
+ * from, kept so the format-override <select> in Deck.astro can re-decode
  * the same bytes as a different format without asking the visitor to drop
  * the file again. */
 let lastImage: { bytes: Uint8Array; sourceLabel: string } | undefined;
@@ -363,12 +366,22 @@ let currentSong = 0;
  * handleAudioPlayClick()'s doc. */
 let audioGeneration = 0;
 
+/** Bumped each time a file starts opening, so a slower earlier one (the tune
+ * the page starts with, say) can't replace it on arrival. */
+let openGeneration = 0;
+
+/** The channels, pattern and slider for the tune on show. */
+let tuneView: TuneView | undefined;
+/** Where the next Play starts, when the slider was moved before the first. */
+let startFrom = 0;
+
 /** Tears down any live playback — idempotent, safe to call whether or not
  * anything is playing. Called before a new entry replaces whatever the
  * audio panel was last showing, the same discipline freeContainer() applies
  * to a stale `Container`. */
 function disposeAudio(): void {
   audioGeneration += 1;
+  startFrom = 0;
   if (currentAudio) {
     currentAudio.dispose();
     currentAudio = undefined;
@@ -407,6 +420,13 @@ function resetSongSelector(els: ReturnType<typeof audioElements>): void {
   }
 }
 
+const VOICES = {
+  module: ['1', '2', '3', '4'],
+  // The sound chip's own names for its channels, then the 1-bit speaker.
+  ay: ['A', 'B', 'C', 'Speaker'],
+  sid: ['1', '2', '3'],
+};
+
 /** Fill the panel for a `.ay` tune, including its song list. */
 function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array): void {
   resetSongSelector(els);
@@ -441,8 +461,7 @@ function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array
     // A `SongLength` of zero means the file does not say how long the song
     // runs, not that it is over instantly — Plotting.ay declares zero for all
     // four of its songs, and they play. Printing "0:00" for that would state
-    // a duration the file never claimed, so it falls back to the file size
-    // exactly as a module that will not decode does.
+    // a duration the file never claimed.
     //
     // `loops: false` because a `.ay` song does not come back on itself: it
     // declares a length and then a fade, which is an ending rather than a
@@ -450,7 +469,7 @@ function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array
     // does not have.
     els.length.textContent =
       ms === undefined || ms === null || ms === 0
-        ? describeSize(bytes.byteLength)
+        ? 'not given by the file'
         : describeDuration({ durationMs: ms, loops: false });
   }
 
@@ -482,7 +501,13 @@ function describeSidFile(els: ReturnType<typeof audioElements>, bytes: Uint8Arra
 
   if (els.samples) els.samples.hidden = true;
   if (els.voices) els.voices.textContent = meta ? '3' : '';
-  if (els.length) els.length.textContent = describeSize(bytes.byteLength);
+  // A SID tune has nowhere to say how long it is.
+  if (els.length) els.length.textContent = 'not given by the file';
+  if (els.by) {
+    const by = [meta?.author, meta?.released].map((it) => it?.trim()).filter(Boolean).join(', ');
+    els.by.textContent = by;
+    els.by.hidden = by === '';
+  }
 
   const title = meta?.title.trim() ?? '';
   if (els.title && els.titleLabel) {
@@ -516,6 +541,7 @@ function audioElements() {
     length: document.getElementById('audio-length'),
     titleLabel: document.getElementById('audio-title-label'),
     title: document.getElementById('audio-title'),
+    by: document.getElementById('audio-by'),
     voices: document.getElementById('audio-voices'),
     samples: document.getElementById('audio-samples'),
     sampleList: document.getElementById('audio-sample-list'),
@@ -538,10 +564,9 @@ function audioElements() {
  * `pixel_aspect_w`/`pixel_aspect_h` instead: mode pixels are not display
  * pixels, and a C64 multicolour bitmap (160×200 mode pixels at 2:1) drawn
  * at a 160-wide CSS size is drawn at half its real width. `image-rendering:
- * pixelated` (set in Player.astro's stylesheet) keeps the upscale sharp.
+ * pixelated` (set in Deck.astro's stylesheet) keeps the upscale sharp.
  *
- * Only ONE fixed CSS dimension is set here (`width`), never both. Player
- * Astro's stylesheet declares `max-width: 100%; height: auto;` so the
+ * Only ONE fixed CSS dimension is set here (`width`), never both. Deck.astro's stylesheet declares `max-width: 100%; height: auto;` so the
  * picture shrinks to fit a narrow viewport — but an inline `style.height`
  * would win over that stylesheet rule regardless of selector specificity,
  * pinning the height while `max-width` shrank the width and distorting
@@ -578,6 +603,22 @@ function sizeCanvas(
   const displayHeight = picture.height * picture.pixel_aspect_h;
   canvas.style.width = `${displayWidth}px`;
   canvas.style.aspectRatio = `${displayWidth} / ${displayHeight}`;
+}
+
+/** Draw the picture on show as large as fits, in whole steps, so every pixel
+ * comes out the same size. A picture wider than the page shrinks instead. */
+export function fitCanvas(): void {
+  const { canvas } = playerElements();
+  const room = canvas?.parentElement?.clientWidth;
+  if (!canvas || !room) {
+    return;
+  }
+  const [width, height] = canvas.style.aspectRatio.split('/').map(Number);
+  if (!width || !height) {
+    return;
+  }
+  const steps = Math.max(1, Math.floor(Math.min(room / width, 640 / height)));
+  canvas.style.width = `${width * steps}px`;
 }
 
 function paletteSwatches(palette: Uint8Array): HTMLSpanElement[] {
@@ -651,7 +692,8 @@ function showMetadata(
       );
     }
     if (els.overrideWrap) {
-      els.overrideWrap.hidden = false;
+      // Nothing to correct when the file says for certain what it is.
+      els.overrideWrap.hidden = identification === 'certain';
     }
 
     if (els.palette) {
@@ -664,7 +706,7 @@ function showMetadata(
 
 /**
  * Decode `bytes` as `format` and show the result: draw it to the canvas,
- * fill in the metadata panel, and reveal Player.astro's panel. On a decode
+ * fill in the metadata panel, and reveal Deck.astro's panel. On a decode
  * failure, the canvas and metadata are left as they were and the failure is
  * reported through the same status line `onFile` uses.
  *
@@ -700,6 +742,7 @@ function decodeAndShow(bytes: Uint8Array, sourceLabel: string, format: string, i
       image.free();
     }
     els.panel.hidden = false;
+    fitCanvas();
     lastImage = { bytes, sourceLabel };
     // onFile/openEntry already report the initial identification through
     // classify()'s message; only an override needs a report here, both to
@@ -742,6 +785,7 @@ function hideAllPanels(): void {
 function setPlayButtonLabel(label: string): void {
   const { playButton } = audioElements();
   if (playButton) {
+    playButton.dataset.playing = String(label === 'Pause');
     playButton.textContent = label;
   }
 }
@@ -813,10 +857,17 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
   // no voice count from a magic, and a table of songs instead of one tune.
   // Both branches fall through to the reveal below — an early return here
   // filled the panel and left it hidden.
+  if (els.by) els.by.hidden = true;
+  if (els.position) els.position.textContent = '';
+  if (els.status) els.status.textContent = '';
+  setPlayButtonLabel('Play');
+  if (els.playButton) els.playButton.disabled = false;
   if (format === 'ay') {
     describeAyFile(els, bytes);
+    tuneView?.load({ voices: VOICES.ay });
   } else if (format === 'sid') {
     describeSidFile(els, bytes);
+    tuneView?.load({ voices: VOICES.sid });
   } else {
     resetSongSelector(els);
 
@@ -865,19 +916,72 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
       els.samples.hidden = shown.length === 0;
     }
 
-    if (els.position) {
-      els.position.textContent = '';
+    let patterns: Uint8Array | undefined;
+    try {
+      patterns = modulePatterns(bytes);
+    } catch {
+      patterns = undefined;
     }
-    if (els.status) {
-      els.status.textContent = '';
-    }
-    setPlayButtonLabel('Play');
-    if (els.playButton) {
-      els.playButton.disabled = false;
-    }
+    tuneView?.load({
+      voices: VOICES.module,
+      patterns,
+      sampleNames: meta?.sampleNames,
+      durationMs: meta?.durationMs,
+    });
+    peek(0);
+    meta?.free();
   }
 
   els.panel.hidden = false;
+}
+
+/** Show where a module will start from, without playing anything. */
+function peek(ms: number): void {
+  if (!pendingAudioBytes) {
+    return;
+  }
+  let player: Player | undefined;
+  try {
+    player = new Player(pendingAudioBytes, 0, 44_100);
+    if (ms > 0) player.seek(ms);
+    tuneView?.at(ms, player.pattern, player.row);
+  } catch {
+    // Pressing Play will say what is wrong with it.
+  } finally {
+    player?.free();
+  }
+}
+
+/** The slider was let go at `ms`. */
+function seekTune(ms: number): void {
+  if (currentAudio) {
+    currentAudio.seek(ms);
+  } else {
+    startFrom = ms;
+    peek(ms);
+  }
+}
+
+/** Keep the channels and pattern in step with `handle` until it is gone. */
+function follow(handle: ModulePlaybackHandle): void {
+  const step = () => {
+    if (currentAudio !== handle) {
+      return;
+    }
+    const moment = handle.moment();
+    if (moment) {
+      tuneView?.show(moment);
+      if (moment.finished) {
+        handle.dispose();
+        currentAudio = undefined;
+        setPlayButtonLabel('Play');
+        tuneView?.rest();
+        return;
+      }
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 /**
@@ -922,7 +1026,11 @@ async function handleAudioPlayClick(): Promise<void> {
   els.playButton.disabled = true;
   try {
     const token = audioGeneration;
-    const handle = await playModule(pendingAudioBytes, currentSong);
+    const handle = await playModule(pendingAudioBytes, {
+      song: currentSong,
+      muted: tuneView?.muted,
+      from: startFrom,
+    });
     if (token !== audioGeneration) {
       // Superseded while playModule() was still starting — see this
       // function's doc. Dispose immediately rather than publish it: this is
@@ -931,6 +1039,7 @@ async function handleAudioPlayClick(): Promise<void> {
       return;
     }
     currentAudio = handle;
+    follow(handle);
     // audio.ts's worklet already rate-limits and dedupes what it posts (see
     // its own process() comment), but this listener still fires once per
     // post — this second check is what stops the DOM write itself, the
@@ -978,6 +1087,7 @@ async function handleAudioPlayClick(): Promise<void> {
       handle.dispose();
       currentAudio = undefined;
       setPlayButtonLabel('Play');
+      tuneView?.rest();
       const current = audioElements();
       if (current.status) {
         current.status.textContent = `Playback stopped: ${failure.message}`;
@@ -998,15 +1108,19 @@ async function handleAudioPlayClick(): Promise<void> {
 }
 
 /**
- * Wire Player.astro's Play button to handleAudioPlayClick(). Called once,
- * from Player.astro's own script, at page load — mirrors
+ * Wire Deck.astro's Play button to handleAudioPlayClick(). Called once,
+ * from Deck.astro's own script, at page load — mirrors
  * wireFormatOverride() below.
  */
 export function wireAudioPlayer(): void {
-  const { playButton, song } = audioElements();
-  if (!playButton) {
+  const { playButton, song, panel } = audioElements();
+  if (!playButton || !panel) {
     return;
   }
+  tuneView = new TuneView(panel, {
+    seek: seekTune,
+    mute: (voice, muted) => currentAudio?.setMuted(voice, muted),
+  });
   playButton.addEventListener('click', () => {
     void handleAudioPlayClick();
   });
@@ -1031,6 +1145,7 @@ export function wireAudioPlayer(): void {
     currentAudio.dispose();
     currentAudio = undefined;
     setPlayButtonLabel('Play');
+    tuneView?.rest();
     void handleAudioPlayClick();
   });
 }
@@ -1046,6 +1161,18 @@ function hideArchiveList(): void {
     list.hidden = true;
     list.replaceChildren();
   }
+  const heading = document.getElementById('archive-heading');
+  if (heading) {
+    heading.hidden = true;
+  }
+}
+
+/** Mark the row whose file is on show, in either list. */
+function markCurrent(row: Element | undefined): void {
+  for (const other of document.querySelectorAll('.shelf-button[aria-current]')) {
+    other.removeAttribute('aria-current');
+  }
+  row?.setAttribute('aria-current', 'true');
 }
 
 /**
@@ -1078,7 +1205,7 @@ function openEntry(container: Container, path: string, file: File, depth = 0): v
   const certain = probed?.confidence === 'certain';
   probed?.free();
 
-  report(result.message);
+  report(result.route === 'unknown' ? result.message : `Opened ${path}.`);
   if (result.route === 'image' && format) {
     hideAudioPlayer();
     decodeAndShow(bytes, path, format, certain ? 'certain' : 'probable');
@@ -1109,7 +1236,7 @@ function openEntry(container: Container, path: string, file: File, depth = 0): v
 }
 
 /**
- * Build one <li> for DropTarget.astro's archive entry list: a clickable
+ * Build one <li> for Deck.astro's archive entry list: a clickable
  * button naming the entry and what it is when it can be opened, or a
  * disabled row saying why not when it can't — greyed out rather than left
  * off the list, so a visitor who dropped a disk expecting a tune can see
@@ -1157,8 +1284,16 @@ function archiveEntryRow(container: Container, path: string, file: File, depth: 
   // handler to suppress or a role to fake.
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'archive-entry-button';
-  button.textContent = `${path} — ${description.label}`;
+  button.className = 'archive-entry-button shelf-button';
+  // The folder is worth showing, but the name is what gets read first.
+  const cut = path.lastIndexOf('/') + 1;
+  const name = document.createElement('span');
+  name.className = 'shelf-name';
+  name.textContent = path.slice(cut);
+  const about = document.createElement('span');
+  about.className = 'shelf-kind';
+  about.textContent = cut > 0 ? `${description.label}, in ${path.slice(0, cut - 1)}` : description.label;
+  button.append(name, ' ', about);
 
   if (description.openable) {
     button.addEventListener('click', () => {
@@ -1166,6 +1301,8 @@ function archiveEntryRow(container: Container, path: string, file: File, depth: 
       // replaced by a new drop — freeContainer() clears currentContainer
       // before this one could ever be read from again.
       if (currentContainer === container) {
+        openGeneration += 1;
+        markCurrent(button);
         openEntry(container, path, file, depth);
       }
     });
@@ -1177,7 +1314,7 @@ function archiveEntryRow(container: Container, path: string, file: File, depth: 
   return li;
 }
 
-function renderArchiveList(container: Container, file: File, depth: number): void {
+function renderArchiveList(container: Container, file: File, depth: number, label: string): void {
   const list = archiveListElement();
   if (!list) {
     return;
@@ -1194,6 +1331,11 @@ function renderArchiveList(container: Container, file: File, depth: number): voi
 
   list.replaceChildren(...rows);
   list.hidden = false;
+  const heading = document.getElementById('archive-heading');
+  if (heading) {
+    heading.textContent = `In ${label}`;
+    heading.hidden = false;
+  }
 }
 
 /**
@@ -1245,12 +1387,12 @@ function openContainer(container: Container, file: File, depth = 0, label = file
     container.kind === 'adf' ? `an Amiga disk image with ${count} files` : `an archive with ${count} entries`;
   const where = depth > 0 ? `${label}, inside ${file.name}, is` : "That's";
   report(`${where} ${what} — pick one below to open it.`);
-  renderArchiveList(container, file, depth);
+  renderArchiveList(container, file, depth, label);
 }
 
 /**
  * Read a dropped or picked file and open it. Called identically from both
- * input paths in DropTarget.astro.
+ * input paths in Deck.astro.
  *
  * Every file — plain, ZIP, or Amiga ADF disk image — is opened the same way,
  * as a `Container`: see openContainer() for what happens next. `file.size`
@@ -1269,6 +1411,9 @@ function openContainer(container: Container, file: File, depth = 0, label = file
  * the rest were ignored.
  */
 export async function onFile(file: File, droppedCount = 1): Promise<void> {
+  openGeneration += 1;
+  const generation = openGeneration;
+  markCurrent(undefined);
   const sizeProblem = sizeError(file.size);
   if (sizeProblem) {
     report(sizeProblem);
@@ -1288,6 +1433,9 @@ export async function onFile(file: File, droppedCount = 1): Promise<void> {
 
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+  if (generation !== openGeneration) {
+    return;
+  }
 
   // Split deliberately into two try/catches with two different messages.
   // loadWasm() failing means OUR player asset (the .wasm this page ships)
@@ -1305,6 +1453,10 @@ export async function onFile(file: File, droppedCount = 1): Promise<void> {
     return;
   }
 
+  if (generation !== openGeneration) {
+    return;
+  }
+
   try {
     freeContainer();
     hideAllPanels();
@@ -1319,9 +1471,99 @@ export async function onFile(file: File, droppedCount = 1): Promise<void> {
 }
 
 /**
- * Wire Player.astro's format-override <select> to re-decode the last shown
+ * Open one of the files made for this page. They are ours, so what each one
+ * is isn't in doubt and nothing is said about it. `quiet` is for the one the
+ * page starts with: a failure there leaves the page as it was.
+ */
+async function openDemo(button: HTMLElement, quiet = false): Promise<void> {
+  const path = button.dataset.demo;
+  if (!path) {
+    return;
+  }
+  openGeneration += 1;
+  const generation = openGeneration;
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  try {
+    const [response] = await Promise.all([fetch(path), loadWasm()]);
+    if (!response.ok) {
+      throw new Error(`the server answered ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (generation !== openGeneration) {
+      return;
+    }
+    const probed = probe(bytes);
+    const format = probed?.format;
+    probed?.free();
+    if (!format) {
+      throw new Error('it arrived damaged');
+    }
+    report('');
+    freeContainer();
+    hideArchiveList();
+    markCurrent(button);
+    if (format in IMAGE_FORMATS) {
+      hideAudioPlayer();
+      decodeAndShow(bytes, name, format, 'certain');
+    } else if (format in ANIMATION_FORMATS) {
+      hideAudioPlayer();
+      showAnimation(bytes, name);
+    } else {
+      showAudioPlayer(bytes, name, format, true);
+    }
+  } catch (error) {
+    if (!quiet && generation === openGeneration) {
+      const detail = error instanceof Error ? error.message : String(error);
+      report(`Couldn't open ${name}: ${detail}. Try it again.`);
+    }
+  }
+}
+
+/** Wire the file button, the page-wide drop, and the files made for the
+ * page, then open the first of those so there is something to play. */
+export function wireDeck(): void {
+  const picker = document.getElementById('file-picker');
+  if (picker instanceof HTMLInputElement) {
+    picker.addEventListener('change', () => {
+      const file = picker.files?.[0];
+      if (file) void onFile(file);
+      // So choosing the same file twice still counts as a change.
+      picker.value = '';
+    });
+  }
+
+  const deck = document.getElementById('drop-target');
+  const holdsFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+  const letGo = () => deck?.classList.remove('is-active');
+  document.addEventListener('dragover', (event) => {
+    if (!holdsFiles(event)) return;
+    event.preventDefault();
+    deck?.classList.add('is-active');
+  });
+  document.addEventListener('dragleave', (event) => {
+    // Leaving the window, rather than one element for another inside it.
+    if (event.relatedTarget === null) letGo();
+  });
+  document.addEventListener('drop', (event) => {
+    if (!holdsFiles(event)) return;
+    event.preventDefault();
+    letGo();
+    const files = event.dataTransfer?.files;
+    if (files?.[0]) void onFile(files[0], files.length);
+  });
+
+  const demos = [...document.querySelectorAll<HTMLElement>('[data-demo]')];
+  for (const button of demos) {
+    button.addEventListener('click', () => void openDemo(button));
+  }
+  window.addEventListener('resize', fitCanvas);
+  if (demos[0]) void openDemo(demos[0], true);
+}
+
+/**
+ * Wire Deck.astro's format-override <select> to re-decode the last shown
  * entry's bytes as whatever format the visitor picks. Called once, from
- * Player.astro's own script, at page load — before any file has been
+ * Deck.astro's own script, at page load — before any file has been
  * dropped, so it only attaches the listener and does nothing until
  * `lastImage` is set by a successful decode.
  */
@@ -1407,7 +1649,7 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Open `bytes` as an animation on Player.astro's canvas. It plays at once,
+ * Open `bytes` as an animation on Deck.astro's canvas. It plays at once,
  * except when the visitor asks for reduced motion: then it opens paused on
  * its first frame and waits for Play.
  */
@@ -1465,7 +1707,10 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
   let lastMode: PlaybackState['mode'] | undefined;
   const onState = (state: PlaybackState) => {
     if (anim.position) anim.position.textContent = `Frame ${state.frame} of ${state.frames}`;
-    if (anim.play) anim.play.textContent = state.mode === 'playing' ? 'Pause' : 'Play';
+    if (anim.play) {
+      anim.play.textContent = state.mode === 'playing' ? 'Pause' : 'Play';
+      anim.play.dataset.playing = String(state.mode === 'playing');
+    }
     // Announced only when the mode changes: the frame counter above is not
     // a live region, or a screen reader would read every frame.
     if (state.mode !== lastMode) {
@@ -1489,7 +1734,7 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
   playback.setLoop(loop);
 
   if (anim.speed instanceof HTMLSelectElement) {
-    const ownTiming = source.speedSet ? "The file's own timing" : 'Not set by the file (60 frames a second)';
+    const ownTiming = source.speedSet ? "The file's own timing" : `Not set by the file (${Math.round(60 / source.frameJiffies)} frames a second)`;
     anim.speed.replaceChildren(
       ...[[ownTiming, 0] as const, ...ANIMATION_SPEEDS].map(([label, jiffies]) => {
         const option = document.createElement('option');
@@ -1504,6 +1749,7 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
 
   if (anim.controls) anim.controls.hidden = false;
   els.panel.hidden = false;
+  fitCanvas();
   if (anim.play instanceof HTMLButtonElement) anim.play.disabled = source.frameCount <= 1;
   if (anim.restart instanceof HTMLButtonElement) anim.restart.disabled = source.frameCount <= 1;
 
@@ -1514,7 +1760,7 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
 }
 
 /**
- * Wire the animation transport. Called once, from Player.astro, at page
+ * Wire the animation transport. Called once, from Deck.astro, at page
  * load; each control acts on whichever animation is on screen when used.
  */
 export function wireAnimationControls(): void {

@@ -1,142 +1,132 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import DropTarget from '../components/DropTarget.astro';
-import Player from '../components/Player.astro';
+import Deck from '../components/Deck.astro';
 
-const description = 'Play198x: a retro media player that runs entirely in your browser.';
+const description =
+  'Play Amiga modules, C64 SID tunes and Spectrum screens in your browser. Nothing you open is uploaded.';
 ---
 
 <BaseLayout title="Play198x" description={description} canonical="https://play198x.github.io/">
-  <!-- The hero is the player. This site does not describe a thing you could
-       go and use; it is the thing, so the drop target sits in the hero rather
-       than below a row of buttons pointing at it. There is no button row for
-       the same reason the Downloads section below says what it says: there is
-       no application to send anyone to yet, and a call to action leading to
-       "not yet" is worse than none. -->
-  <section class="hero band">
+  <section class="intro">
     <div class="container">
-      <p class="eyebrow">A retro media player</p>
-      <h1 class="hero-title">Play198x</h1>
-      <p class="hero-lead">
-        Play198x plays retro media in your browser. Drop a file below to play it — nothing you feed
-        it ever leaves your browser.
+      <h1>Retro music and pictures, playing in your browser</h1>
+      <p>
+        Open a ZX Spectrum, Commodore 64 or Amiga file, or try one of ours. Your files stay on your
+        computer: nothing is uploaded.
       </p>
-
-      <DropTarget />
-      <Player />
+    </div>
+    <div class="container deck-container">
+      <Deck />
     </div>
   </section>
 
   <section class="band">
-    <div class="container">
-      <div class="columns">
-        <section class="prose" aria-labelledby="what-it-is-heading">
-          <h2 id="what-it-is-heading">What Play198x is</h2>
-          <p>Play198x renders media. It does not boot a whole machine.</p>
-          <p>
-            A ZX Spectrum SCREEN$ or a Commodore 64 bitmap opens the way a photo does; a ProTracker
-            module plays the way an MP3 does: read, decoded, and shown or heard. AY and SID tunes
-            carry small player programs; Play198x runs those against Emu198x's CPU and sound-chip
-            cores in a deliberately minimal host, without booting a Spectrum or C64.
-          </p>
-          <p>
-            Every file you drop stays in your browser. Play198x decodes it there and never uploads,
-            stores, or transmits it.
-          </p>
-        </section>
-
-        <section class="prose" aria-labelledby="what-it-plays-heading">
-          <h2 id="what-it-plays-heading">What it plays today</h2>
-          <p>
-            Play198x reads eight formats: ZX Spectrum SCREEN$ and AY, Commodore 64 Koala Paint, Art
-            Studio and SID, Amiga IFF ILBM pictures (including HAM and Extra Half-Brite) and ANIM
-            animations, and ProTracker MOD.
-          </p>
-          <p>
-            An Amiga ANIM plays when it uses operation 5, the method Deluxe Paint wrote; other
-            methods are recognised and declined with the reason. Many animations don’t set their own
-            speed, because the command that played them did, so the player lets you choose one.
-          </p>
-          <p>
-            Callable PSID tunes play without a ROM. RSID, self-driven PSID, multi-SID and tunes that
-            read a mapped Commodore ROM are recognised and declined with the reason. RSID and
-            self-driven PSID belong to Emu198x because they require a continuously scheduled C64;
-            the others are outside Play198x’s deliberately bounded callable SID surface.
-          </p>
-          <p>
-            It opens plain files, ZIP archives, and Amiga ADF disk images (the standard density; not
-            the high-density format), and decompresses PowerPacker-compressed entries on the way in.
-            A ZIP of supported files opens, and an ADF opens. So does a ZIP of ADFs, the shape most
-            TOSEC Amiga sets use: a ZIP holding one disk opens straight into it, and one holding
-            several lists them to pick from. It goes one archive deep, not further.
-          </p>
-        </section>
+    <div class="container mac">
+      <div class="prose">
+        <h2>There’s a Mac app on the way</h2>
+        <p>
+          It plays the same files in a window of its own. Open them from the Finder, look inside a
+          ZIP or an Amiga disk, and mute or solo each channel of a tune.
+        </p>
+        <p>It isn’t ready to download yet. It will need macOS 15 or later.</p>
       </div>
+      <img
+        class="mac-shot"
+        src="/images/mac-tune.webp"
+        width="900"
+        height="660"
+        loading="lazy"
+        alt="The Mac app playing Keeper’s Watch, with a wave for each of its four channels, the pattern scrolling below them, and the sample names at the side."
+      />
+      <img
+        class="mac-shot"
+        src="/images/mac-archive.webp"
+        width="900"
+        height="660"
+        loading="lazy"
+        alt="The Mac app with a ZIP open: five files listed on the left, the lighthouse animation in the middle, and its details and palette on the right."
+      />
     </div>
   </section>
 
   <section class="band band-quiet">
-    <div class="container">
-      <section class="prose" aria-labelledby="downloads-heading">
-        <h2 id="downloads-heading">Downloads</h2>
-        <p>There is no desktop application to download yet.</p>
+    <div class="container more">
+      <div class="prose">
+        <h2>What it opens</h2>
         <p>
-          The code behind this page is published for developers to build on: <a
-            href="https://crates.io/crates/play198x-core">play198x-core</a> on crates.io is the Rust
-          engine that decodes and plays this material, and <a
-            href="https://www.npmjs.com/package/@play198x/web">@play198x/web</a> on npm is the
-          WebAssembly build running this page. Neither ships a standalone application.
+          ProTracker modules, SID and <code>.ay</code> tunes, Spectrum screens, Koala and Art Studio
+          pictures, and Amiga ILBM pictures and animations. It also looks inside ZIP files and Amiga
+          disk images.
         </p>
-      </section>
+        <p><a href="/formats/">See what works in each format, and what doesn’t</a></p>
+      </div>
+      <div class="prose">
+        <h2>Use it in your own code</h2>
+        <p>
+          The player is open source. The Rust library is <a
+            href="https://crates.io/crates/play198x-core">play198x-core</a> on crates.io, and this
+          page runs <a href="https://www.npmjs.com/package/@play198x/web">@play198x/web</a> from
+          npm.
+        </p>
+        <p><a href="https://github.com/play198x/play198x">Read the source on GitHub</a></p>
+      </div>
     </div>
   </section>
 </BaseLayout>
 
 <style>
-  /* The hero carries the tinted ground; the bands below alternate off it, so
-     the page reads as sections without a rule drawn under each one. */
-  .hero {
-    background: var(--h-ground);
-    border-bottom: 1px solid var(--h-line);
-    padding-bottom: var(--h-space-12);
+  .intro {
+    padding-block: var(--h-space-8) var(--h-space-16);
   }
 
-  /* The one place a size is not read straight from the scale. --h-text-display
-     is 4rem, which is right at container width and wider than a phone at
-     375px. The clamp runs between two rungs of the same ladder — h1 and
-     display — so it never lands outside the scale, only between its ends. */
-  .hero-title {
-    font-size: clamp(var(--h-text-h1), 11vw, var(--h-text-display));
-    line-height: var(--h-lh-display);
-    letter-spacing: var(--h-tr-display);
+  .intro h1 {
+    max-width: 24ch;
+    font-size: clamp(var(--h-text-h3), 6vw, var(--h-text-h1));
+    text-wrap: balance;
   }
 
-  .hero-lead {
+  .intro p {
     max-width: var(--h-measure);
-    margin-top: var(--h-space-4);
-    font-size: var(--h-text-lead);
-    line-height: var(--h-lh-lead);
+    margin-block: var(--h-space-3) var(--h-space-6);
   }
 
-  /* The drop target is the call to action, so it gets the room a button row
-     would have taken. */
-  .hero :global(.drop-target) {
-    margin-top: var(--h-space-8);
-  }
-
-  /* Two columns where there is room for two measures side by side, one column
-     below that. The floor is the text itself: a column narrower than the copy
-     wants to be reads worse than a column that waited its turn. */
-  .columns {
+  .mac {
     display: grid;
-    gap: var(--h-space-12);
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 34ch), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--h-space-8) var(--h-space-6);
   }
 
-  .columns h2 {
+  .mac .prose {
+    grid-column: 1 / -1;
+  }
+
+  .mac-shot {
+    display: block;
+    width: 100%;
+    height: auto;
+    filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25)) drop-shadow(0 8px 20px rgb(0 0 0 / 0.14));
+  }
+
+  .more {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--h-space-12);
+  }
+
+  .more h2 {
     font-size: var(--h-text-h3);
     line-height: var(--h-lh-h3);
-    letter-spacing: var(--h-tr-h3);
-    font-weight: var(--h-weight-minor);
+  }
+
+  @media (max-width: 52rem) {
+    /* The player runs edge to edge where there is no room to spare. */
+    .deck-container {
+      padding-inline: 0;
+    }
+
+    .mac,
+    .more {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

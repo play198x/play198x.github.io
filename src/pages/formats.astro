@@ -1,0 +1,210 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+const description = 'The retro music, picture and archive formats Play198x opens, and the limits of each.';
+
+const groups = [
+  {
+    name: 'Music',
+    formats: [
+      {
+        name: 'ProTracker modules',
+        files: '.mod',
+        from: 'Amiga',
+        yes: 'Four-channel modules, with the pattern, sample names, muting and seeking.',
+        no: 'Modules with six or eight channels.',
+      },
+      {
+        name: 'SID tunes',
+        files: '.sid',
+        from: 'Commodore 64',
+        yes: 'PSID tunes for one SID chip, with a list when the file holds several songs.',
+        no: 'RSID tunes and others that need the whole C64, its ROM or a second SID chip. The player says why. You can’t skip through one, because it is a program rather than a recording.',
+      },
+      {
+        name: 'AY tunes',
+        files: '.ay',
+        from: 'ZX Spectrum',
+        yes: 'The sound chip’s three channels and the Spectrum’s own speaker. A song that gives its length fades out at the end.',
+        no: 'A few files whose setup code never finishes. You can’t skip through these either.',
+      },
+    ],
+  },
+  {
+    name: 'Pictures and animation',
+    formats: [
+      {
+        name: 'Spectrum screens',
+        files: '.scr',
+        from: 'ZX Spectrum',
+        yes: 'Standard 6,912-byte screens.',
+        no: 'Flashing colours stay still.',
+      },
+      {
+        name: 'Koala Paint and Art Studio',
+        files: '.koa, .kla, .art',
+        from: 'Commodore 64',
+        yes: 'Multicolour Koala pictures and high-resolution Art Studio pictures.',
+        no: 'Other C64 paint programs’ files.',
+      },
+      {
+        name: 'ILBM pictures',
+        files: '.iff, .ilbm, .lbm',
+        from: 'Amiga',
+        yes: 'Pictures of any screen mode, including HAM and Extra Half-Brite, with wide and tall pixels drawn in their proper shape.',
+        no: 'Colours that cycle stay still.',
+      },
+      {
+        name: 'ANIM animations',
+        files: '.anim',
+        from: 'Amiga',
+        yes: 'Animations that use operation 5, the method Deluxe Paint saves with. Many files don’t give a speed, so there is a menu to choose one.',
+        no: 'The other ways of storing an animation. The player says which one it found.',
+      },
+    ],
+  },
+  {
+    name: 'Files that hold other files',
+    formats: [
+      {
+        name: 'ZIP archives',
+        files: '.zip',
+        from: 'Any',
+        yes: 'A list of everything inside. A ZIP of Amiga disks opens too.',
+        no: 'Archives nested more than one deep, and files over 64 MiB.',
+      },
+      {
+        name: 'Amiga disk images',
+        files: '.adf',
+        from: 'Amiga',
+        yes: 'Standard 880 KB AmigaDOS disks, including files packed with PowerPacker.',
+        no: 'High-density disks, and games that used their own disk format.',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout title="What Play198x opens" description={description} canonical="https://play198x.github.io/formats/">
+  <div class="container formats">
+    <h1>What Play198x opens</h1>
+    <p class="formats-lead">
+      The player looks at what is in a file, not at its name, so the file endings here are only a
+      guide.
+    </p>
+    {
+      groups.map((group) => (
+        <section>
+          <h2>{group.name}</h2>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Format</th>
+                <th scope="col">What works</th>
+                <th scope="col">What doesn’t</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.formats.map((format) => (
+                <tr>
+                  <th scope="row">
+                    {format.name}
+                    <span>
+                      {format.from === 'Any' ? '' : `${format.from}, `}
+                      {format.files}
+                    </span>
+                  </th>
+                  <td data-label="What works">{format.yes}</td>
+                  <td data-label="What doesn’t">{format.no}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))
+    }
+  </div>
+</BaseLayout>
+
+<style>
+  .formats {
+    padding-block: var(--h-space-12) var(--h-space-16);
+  }
+
+  .formats-lead {
+    max-width: var(--h-measure);
+    margin-top: var(--h-space-3);
+  }
+
+  .formats h2 {
+    margin-block: var(--h-space-12) var(--h-space-4);
+    font-size: var(--h-text-h3);
+    line-height: var(--h-lh-h3);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--h-font-ui);
+    font-size: var(--h-text-small);
+    line-height: var(--h-lh-small);
+  }
+
+  th,
+  td {
+    padding: var(--h-space-3) var(--h-space-6) var(--h-space-3) 0;
+    border-bottom: 1px solid var(--h-line);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    width: 26%;
+    color: var(--h-ink);
+    font-weight: var(--h-weight-minor);
+  }
+
+  thead th:not(:first-child) {
+    width: 37%;
+  }
+
+  th span {
+    display: block;
+    color: var(--h-ink-muted);
+    font-weight: 400;
+  }
+
+  @media (max-width: 44rem) {
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+
+    table,
+    tbody,
+    tr,
+    th,
+    td {
+      display: block;
+      width: auto;
+      padding-inline: 0;
+    }
+
+    tr {
+      padding-block: var(--h-space-3);
+      border-bottom: 1px solid var(--h-line);
+    }
+
+    th,
+    td {
+      padding-block: var(--h-space-1);
+      border: 0;
+    }
+
+    td::before {
+      display: block;
+      color: var(--h-ink-muted);
+      content: attr(data-label);
+    }
+  }
+</style>

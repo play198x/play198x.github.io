@@ -57,6 +57,34 @@ export type PlayerPosition =
   | { kind: 'module'; order: number; pattern: number; row: number; tick: number }
   | { kind: 'frame'; song: number; frame: number };
 
+/** What the tune is doing at one moment, for drawing it. */
+export interface TuneMoment {
+  /** The `AudioContext` time this moment is heard at. */
+  at: number;
+  elapsedMs: number;
+  /** Modules only; undefined for a chip tune. */
+  pattern?: number;
+  row?: number;
+  /** Per voice: the note as `Player.voiceNote` numbers it, 0 for none. */
+  notes: number[];
+  /** Per voice: the sample playing, from 1, 0 for none. */
+  samples: number[];
+  /** `SCOPE_POINTS` levels for each voice in turn, oldest first. */
+  scope: Float32Array;
+  finished: boolean;
+}
+
+/** Points in each voice's trace: every fourth sample, so about 43 ms. */
+export const SCOPE_POINTS = 512;
+
+/** How a tune should start. */
+export interface StartOptions {
+  song?: number;
+  muted?: readonly boolean[];
+  /** Where to start, in milliseconds. Modules only. */
+  from?: number;
+}
+
 /** A cheap, per-second self-report from the render callback itself — see
  * this file's header comment on why the worklet, not the main thread,
  * is what can tell whether a callback was ever late. Kept for whoever is
@@ -78,8 +106,13 @@ export interface ModulePlaybackHandle {
   /** True once playback has started and hasn't since been paused. Mirrors
    * what was last asked for, not a round trip to the worklet. */
   readonly playing: boolean;
-  /** Jump to the top of an order. */
-  seekOrder(order: number): void;
+  /** Go to a time in a module. A chip tune has nowhere to go to. */
+  seek(ms: number): void;
+  setMuted(voice: number, muted: boolean): void;
+  /** The moment being heard now, or `undefined` before the first is. It
+   * trails what has been rendered by the output's own delay, which on
+   * wireless headphones is long enough to see. */
+  moment(): TuneMoment | undefined;
   /** Subscribe to position updates, throttled to a few times a second —
    * plenty for a visible order/pattern/row readout, not per-callback.
    * Returns a function that unsubscribes. */
@@ -215,6 +248,9 @@ class Play198xModuleProcessor extends AudioWorkletProcessor {
     // Overwritten at 'init' from the player itself; 'module' until then so a
     // position posted before init cannot claim to be a subtune.
     this.positionKind = 'module';
+    this.scope = new Float32Array(0);
+    this.scopeAt = 0;
+    this.momentWanted = false;
     this.port.onmessage = (event) => this.handleMessage(event.data);
   }
 
@@ -236,6 +272,10 @@ class Play198xModuleProcessor extends AudioWorkletProcessor {
           // own playing flag without ever sending 'play').
           this.playing = true;
           this.positionIntervalCalls = Math.max(1, Math.round(sampleRate / this.quantum / 4));
+          this.voices = this.player.voiceCount;
+          this.scope = new Float32Array(this.voices * ${SCOPE_POINTS});
+          (data.muted || []).forEach((muted, voice) => this.player.setMuted(voice, muted));
+          if (data.from) this.player.seek(data.from);
           this.refreshViews();
           this.port.postMessage({ type: 'ready' });
         } catch (error) {
@@ -252,7 +292,12 @@ class Play198xModuleProcessor extends AudioWorkletProcessor {
         this.playing = false;
         break;
       case 'seek':
-        if (this.player) this.player.seek_order(data.order);
+        if (this.player) this.player.seek(data.ms);
+        this.scope.fill(0);
+        this.momentWanted = true;
+        break;
+      case 'mute':
+        if (this.player) this.player.setMuted(data.voice, data.muted);
         break;
       case 'dispose':
         if (this.player) {
@@ -274,6 +319,38 @@ class Play198xModuleProcessor extends AudioWorkletProcessor {
     const memory = wasmMemory();
     this.left = new Float32Array(memory.buffer, this.player.leftPtr, this.quantum);
     this.right = new Float32Array(memory.buffer, this.player.rightPtr, this.quantum);
+    this.levels = new Float32Array(memory.buffer, this.player.voicesPtr, this.quantum * this.voices);
+  }
+
+  // Keep every fourth level of each voice, in a ring that wraps.
+  keepScope(rendered) {
+    for (let i = 0; i < rendered; i += 4) {
+      for (let voice = 0; voice < this.voices; voice += 1) {
+        this.scope[voice * ${SCOPE_POINTS} + this.scopeAt] = this.levels[voice * this.quantum + i];
+      }
+      this.scopeAt = (this.scopeAt + 1) % ${SCOPE_POINTS};
+    }
+  }
+
+  postMoment() {
+    const player = this.player;
+    const scope = new Float32Array(this.scope.length);
+    const notes = [];
+    const samples = [];
+    for (let voice = 0; voice < this.voices; voice += 1) {
+      const start = voice * ${SCOPE_POINTS};
+      scope.set(this.scope.subarray(start + this.scopeAt, start + ${SCOPE_POINTS}), start);
+      scope.set(this.scope.subarray(start, start + this.scopeAt), start + ${SCOPE_POINTS} - this.scopeAt);
+      notes.push(player.voiceNote(voice));
+      samples.push(player.voiceSample(voice));
+    }
+    this.port.postMessage(
+      {
+        type: 'moment', at: currentTime, elapsedMs: player.elapsedMs, pattern: player.pattern,
+        row: player.row, notes, samples, scope, finished: player.finished,
+      },
+      [scope.buffer],
+    );
   }
 
   process(_inputs, outputs) {
@@ -303,6 +380,12 @@ class Play198xModuleProcessor extends AudioWorkletProcessor {
       output[0].set(this.left.subarray(0, rendered));
       if (output[1]) {
         output[1].set(this.right.subarray(0, rendered));
+      }
+      if (this.playing) this.keepScope(rendered);
+      // About sixty a second, and one after a seek even when paused.
+      if (this.momentWanted || (this.playing && this.callCount % 6 === 0)) {
+        this.momentWanted = false;
+        this.postMoment();
       }
       // Posted at most ~4×/s (positionIntervalCalls, fixed once at init from
       // the real quantum/sampleRate — this used to be a flat "every 12
@@ -435,7 +518,10 @@ async function loadWasmBytes(): Promise<ArrayBuffer> {
  * Callers show the module's name and a play control first, and call this
  * only once that control is pressed; see src/scripts/player.ts.
  */
-export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePlaybackHandle> {
+export async function playModule(
+  bytes: Uint8Array,
+  { song = 0, muted = [], from = 0 }: StartOptions = {},
+): Promise<ModulePlaybackHandle> {
   const audioContext = new AudioContext();
 
   // Everything from here to the `return` below runs inside this try: the
@@ -466,6 +552,8 @@ export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePla
     const errorListeners = new Set<(error: Error) => void>();
     let playing = false;
     let disposed = false;
+    // Moments rendered but not heard yet, oldest first.
+    const moments: TuneMoment[] = [];
 
     // Resolves once the worklet's own `Player` has actually been built;
     // rejects with the worklet's own message if it hasn't. Bytes that pass
@@ -536,6 +624,7 @@ export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePla
         const data = event.data as
           | ({ type: 'position' } & PlayerPosition)
           | { type: 'heartbeat'; calls: number; glitches: number; maxGapMs: number }
+          | ({ type: 'moment' } & TuneMoment)
           | { type: 'ready' }
           | { type: 'error'; message: string };
         if (data.type === 'position') {
@@ -543,6 +632,11 @@ export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePla
           for (const listener of positionListeners) {
             listener(position);
           }
+        } else if (data.type === 'moment') {
+          moments.push(data);
+          // Nobody reads these while the tab is hidden, so keep a second's
+          // worth at most.
+          if (moments.length > 60) moments.shift();
         } else if (data.type === 'ready') {
           // Marks the moment the worklet's own Player finished
           // construction — the next process() call renders real audio rather
@@ -579,7 +673,7 @@ export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePla
     // `wasmBytes` above needs to survive for the next play() call.
     const wasmBytesCopy = wasmBytes.slice(0);
     const moduleBytesCopy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    node.port.postMessage({ type: 'init', wasmBytes: wasmBytesCopy, moduleBytes: moduleBytesCopy, song }, [
+    node.port.postMessage({ type: 'init', wasmBytes: wasmBytesCopy, moduleBytes: moduleBytesCopy, song, muted: [...muted], from }, [
       wasmBytesCopy,
       moduleBytesCopy,
     ]);
@@ -640,9 +734,22 @@ export async function playModule(bytes: Uint8Array, song = 0): Promise<ModulePla
       get playing() {
         return playing;
       },
-      seekOrder(order: number) {
+      seek(ms: number) {
         if (disposed) return;
-        node.port.postMessage({ type: 'seek', order });
+        moments.length = 0;
+        node.port.postMessage({ type: 'seek', ms });
+      },
+      setMuted(voice: number, muted: boolean) {
+        if (disposed) return;
+        node.port.postMessage({ type: 'mute', voice, muted });
+      },
+      moment() {
+        const heard = audioContext.getOutputTimestamp?.().contextTime ?? 0;
+        // A browser that can't say what is being heard reports nothing or
+        // zero; what has just been rendered is the next best answer.
+        const now = heard > 0 ? heard : audioContext.currentTime;
+        while (moments.length > 1 && moments[1].at <= now) moments.shift();
+        return moments[0];
       },
       onPosition(listener: (position: PlayerPosition) => void) {
         positionListeners.add(listener);
