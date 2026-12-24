@@ -1,6 +1,8 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Deck from '../components/Deck.astro';
+// The Mac app reads this file too, to see whether there is a newer version.
+import mac from '../../public/mac.json';
 
 const description =
   'Play Amiga modules, C64 SID tunes and Spectrum screens in your browser. Nothing you open is uploaded.';
@@ -20,7 +22,7 @@ const description =
     </div>
   </section>
 
-  <section class="band">
+  <section class="band" id="mac">
     <div class="container mac">
       <div class="prose">
         <h2>There’s a Mac app too</h2>
@@ -31,10 +33,10 @@ const description =
         <p class="mac-download">
           <a
             class="download"
-            href="https://github.com/play198x/play198x/releases/download/mac-v0.2.0/Play198x.dmg"
+            href={`https://github.com/play198x/play198x/releases/download/mac-v${mac.version}/Play198x.dmg`}
             >Download for Mac</a
           >
-          <span>Version 0.2.0. Free, for Apple silicon Macs with macOS 15 or later.</span>
+          <span>Version {mac.version}. Free, for Apple silicon Macs with macOS {parseFloat(mac.macOS)} or later.</span>
         </p>
       </div>
       <img
