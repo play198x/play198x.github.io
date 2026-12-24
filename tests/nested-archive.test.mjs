@@ -53,5 +53,24 @@ test('nested archives are labelled by what they hold, and only one level is open
   assert.deepEqual(describeContainer('adf', 2), { route: 'archive', label: 'an Amiga disk image, 2 files', openable: true });
   assert.deepEqual(describeContainer('adf', 1), { route: 'archive', label: 'an Amiga disk image, 1 file', openable: true });
   assert.deepEqual(describeContainer('zip', 3), { route: 'archive', label: 'a ZIP archive, 3 entries', openable: true });
+  assert.deepEqual(describeContainer('lha', 1), { route: 'archive', label: 'an LHA archive, 1 entry', openable: true });
   assert.equal(MAX_NESTING, 1);
+});
+
+test('an LHA archive opens, on its own or inside a ZIP', () => {
+  // One stored file under the oldest kind of header.
+  const header = [...Buffer.from('-lh0-\x04\0\0\0\x04\0\0\0\0\0\0\0\x20\0\x08tune.mod', 'latin1')];
+  const sum = header.reduce((total, byte) => (total + byte) & 0xff, 0);
+  const lha = Uint8Array.from([header.length, sum, ...header, ...Buffer.from('M.K.')]);
+
+  const outer = new Container(storedZip([{ name: 'tunes.lha', bytes: lha }]), 'set.zip');
+  const nested = openNested(outer.read('tunes.lha'), 'tunes.lha');
+  try {
+    assert.equal(nested.kind, 'lha');
+    assert.equal(nested.entry_path(0), 'tune.mod');
+    assert.equal(Buffer.from(nested.read('tune.mod')).toString(), 'M.K.');
+  } finally {
+    nested.free();
+    outer.free();
+  }
 });

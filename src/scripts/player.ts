@@ -8,8 +8,8 @@
 // override shown beside it.
 //
 // Task 6 adds the container path: every dropped file is opened as a
-// `Container` — a plain file is a container of exactly one entry, a ZIP or
-// an Amiga ADF disk image is a container of many. A single entry may open
+// `Container` — a plain file is a container of exactly one entry, a ZIP, an
+// LHA archive or an Amiga ADF disk image is a container of many. A single entry may open
 // directly; several are listed in Deck.astro's entry list for the
 // visitor to pick from, each one probed so the list says what it is, with
 // what cannot be opened greyed out rather than hidden.
@@ -183,7 +183,7 @@ export function describeContainer(kind: string, count: number): EntryDescription
   const label =
     kind === 'adf'
       ? `an Amiga disk image, ${count} ${count === 1 ? 'file' : 'files'}`
-      : `a ZIP archive, ${count} ${count === 1 ? 'entry' : 'entries'}`;
+      : `${kind === 'lha' ? 'an LHA' : 'a ZIP'} archive, ${count} ${count === 1 ? 'entry' : 'entries'}`;
   return { route: 'archive', label, openable: true };
 }
 
@@ -1394,7 +1394,7 @@ function openContainer(container: Container, file: File, depth = 0, label = file
  * Read a dropped or picked file and open it. Called identically from both
  * input paths in Deck.astro.
  *
- * Every file — plain, ZIP, or Amiga ADF disk image — is opened the same way,
+ * Every file — plain, ZIP, LHA or Amiga ADF disk image — is opened the same way,
  * as a `Container`: see openContainer() for what happens next. `file.size`
  * is checked before `arrayBuffer()` is ever called, so an oversized file is
  * refused before its bytes are read into memory at all — see
