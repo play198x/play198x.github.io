@@ -31,6 +31,7 @@ import init, {
   wasmMemory,
   Animation,
   Container,
+  Motion,
   type DecodedImage,
   type ImageMeta,
   Player,
@@ -39,6 +40,7 @@ import init, {
 import { playModule, type ModulePlaybackHandle, type PlayerPosition } from './audio.ts';
 import { TuneView } from './tune-view.ts';
 import { AnimationPlayback, type PlaybackState } from './animation.ts';
+import { MotionPlayback } from './motion.ts';
 
 export type Route = 'image' | 'animation' | 'audio' | 'archive' | 'unknown';
 
@@ -736,8 +738,10 @@ function decodeAndShow(bytes: Uint8Array, sourceLabel: string, format: string, i
     const image = decode_image(bytes, format);
     try {
       disposeAnimation();
+      disposeMotion();
       drawImage(els.canvas, image);
       showMetadata(els, sourceLabel, identification, image);
+      showMotion(els.canvas, bytes, format, image);
     } finally {
       image.free();
     }
@@ -759,6 +763,7 @@ function decodeAndShow(bytes: Uint8Array, sourceLabel: string, format: string, i
 
 function hidePlayer(): void {
   disposeAnimation();
+  disposeMotion();
   const { panel } = playerElements();
   if (panel) {
     panel.hidden = true;
@@ -1644,6 +1649,65 @@ export function animationRefusal(message: string): string {
   return `Couldn't play that animation: ${reason}`;
 }
 
+/** The motion in the picture on screen, if it has any. */
+let currentMotion: MotionPlayback | undefined;
+
+function motionElements() {
+  return {
+    controls: document.getElementById('motion-controls'),
+    toggle: document.getElementById('motion-toggle'),
+    note: document.getElementById('motion-note'),
+  };
+}
+
+function disposeMotion(): void {
+  currentMotion?.dispose();
+  currentMotion = undefined;
+  const { controls } = motionElements();
+  if (controls) {
+    controls.hidden = true;
+  }
+}
+
+/**
+ * Offer to move a picture's colours, if it has any that move. A Spectrum
+ * always flashed, so that starts at once, unless the visitor asks for reduced
+ * motion. Amiga paint programs left cycling switched on in pictures that were
+ * never meant to move, so that waits to be asked.
+ */
+function showMotion(canvas: HTMLCanvasElement, bytes: Uint8Array, format: string, size: { width: number; height: number }): void {
+  const source = Motion.open(bytes, format);
+  const { controls, toggle, note } = motionElements();
+  const context = canvas.getContext('2d');
+  if (!source || !controls || !toggle || !context) {
+    source?.free();
+    return;
+  }
+  const { width, height } = size;
+  const flashes = source.kind === 'flash';
+  if (note) note.hidden = flashes;
+  // A fresh view each time, because the picture moves about in wasm memory.
+  const draw = () => {
+    const view = new Uint8ClampedArray(wasmMemory().buffer, source.rgbaPtr(), source.rgbaLen());
+    context.putImageData(new ImageData(view, width, height), 0, 0);
+  };
+  currentMotion = new MotionPlayback(
+    source,
+    draw,
+    {
+      request: (callback) => requestAnimationFrame(callback),
+      cancel: (handle) => cancelAnimationFrame(handle),
+    },
+    (moving) => {
+      toggle.dataset.playing = String(moving);
+      toggle.textContent = flashes ? (moving ? 'Stop flashing' : 'Flash') : moving ? 'Stop cycling' : 'Cycle colours';
+    },
+  );
+  controls.hidden = false;
+  currentMotion.setHidden(document.visibilityState === 'hidden');
+  currentMotion.setMoving(flashes && !prefersReducedMotion());
+}
+
 function prefersReducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -1676,6 +1740,7 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
   }
 
   disposeAnimation();
+  disposeMotion();
   lastImage = undefined;
   const canvas = els.canvas;
   sizeCanvas(canvas, source);
@@ -1760,12 +1825,13 @@ function showAnimation(bytes: Uint8Array, sourceLabel: string): void {
 }
 
 /**
- * Wire the animation transport. Called once, from Deck.astro, at page
+ * Wire the animation transport and the moving-colours button. Called once, from Deck.astro, at page
  * load; each control acts on whichever animation is on screen when used.
  */
 export function wireAnimationControls(): void {
   const els = animationElements();
   els.play?.addEventListener('click', () => currentAnimation?.toggle());
+  motionElements().toggle?.addEventListener('click', () => currentMotion?.toggle());
   els.restart?.addEventListener('click', () => currentAnimation?.restart());
   els.loop?.addEventListener('change', () => {
     if (els.loop instanceof HTMLInputElement) currentAnimation?.setLoop(els.loop.checked);
@@ -1779,5 +1845,6 @@ export function wireAnimationControls(): void {
   // the time it was hidden is not played back when it shows again.
   document.addEventListener('visibilitychange', () => {
     currentAnimation?.setHidden(document.visibilityState === 'hidden');
+    currentMotion?.setHidden(document.visibilityState === 'hidden');
   });
 }
