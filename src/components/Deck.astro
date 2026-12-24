@@ -105,6 +105,13 @@ const shelf = [
     <section id="player-panel" class="panel" aria-label="Picture" hidden>
       <div class="screen"><canvas id="player-canvas" class="player-canvas" role="img" aria-label="The open picture"></canvas></div>
 
+      <div id="motion-controls" class="anim-controls" hidden>
+        <button id="motion-toggle" type="button" class="play">Cycle colours</button>
+        <p id="motion-note" class="motion-note">
+          Some paint programs left this on in pictures that were never meant to move.
+        </p>
+      </div>
+
       <div id="anim-controls" class="anim-controls" hidden>
         <button id="anim-play" type="button" class="play">Play</button>
         <button id="anim-restart" type="button" class="quiet-button">Restart</button>
@@ -612,6 +619,11 @@ const shelf = [
     flex-wrap: wrap;
     align-items: center;
     gap: var(--h-space-4);
+  }
+
+  .motion-note {
+    flex: 1 1 16rem;
+    color: var(--deck-soft);
   }
 
   .anim-where {

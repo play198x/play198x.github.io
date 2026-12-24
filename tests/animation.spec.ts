@@ -241,6 +241,85 @@ test('dropping something else stops the animation for good', async () => {
   });
 });
 
+/** Drops a white-on-blue SCREEN$ whose first cell flashes. */
+const dropFlashing = (page: Page) =>
+  page.evaluate(() => {
+    const bytes = new Uint8Array(6912).fill(0xf0, 0, 6144).fill(0b00001111, 6144);
+    bytes[6144] |= 0x80;
+    (window as any).__drop(bytes, 'flash.scr');
+  });
+
+/** The Spectrum's white without BRIGHT. */
+const WHITE = '194,194,194,255';
+
+const topLeft = (page: Page) =>
+  page.locator('#player-canvas').evaluate((c: HTMLCanvasElement) => c.getContext('2d')!.getImageData(0, 0, 1, 1).data.join());
+
+test('a flashing screen flashes until stopped, and a still picture offers nothing', async () => {
+  await withPage({}, async (page) => {
+    await dropFlashing(page);
+    const button = page.locator('#motion-toggle');
+    await button.filter({ hasText: 'Stop flashing' }).waitFor({ timeout: 10_000 });
+    const seen = new Set<string>();
+    for (let sample = 0; sample < 12; sample += 1) {
+      seen.add(await topLeft(page));
+      await page.waitForTimeout(100);
+    }
+    assert.equal(seen.size, 2);
+
+    await button.click();
+    assert.equal(await button.textContent(), 'Flash');
+    assert.equal(await topLeft(page), WHITE);
+    await page.waitForTimeout(500);
+    assert.equal(await topLeft(page), WHITE);
+
+    await page.evaluate(() => (window as any).__drop(new Uint8Array(6912), 'blank.scr'));
+    await page.locator('#player-source').filter({ hasText: 'blank.scr' }).waitFor({ timeout: 10_000 });
+    assert.equal(await page.locator('#motion-controls').isHidden(), true);
+  });
+});
+
+test('reduced motion keeps a flashing screen still until asked', async () => {
+  await withPage({ reducedMotion: 'reduce' }, async (page) => {
+    await dropFlashing(page);
+    await page.locator('#motion-toggle').filter({ hasText: /^Flash$/ }).waitFor({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+    assert.equal(await topLeft(page), WHITE);
+  });
+});
+
+test('an Amiga picture cycles its colours only when asked', async () => {
+  await withPage({}, async (page) => {
+    await page.evaluate(() => {
+      // 16×1 in two colours, which change places 60 times a second.
+      const text = (id: string) => Array.from(id, (c) => c.charCodeAt(0));
+      const chunk = (id: string, data: number[]) => [...text(id), 0, 0, 0, data.length, ...data];
+      const body = [
+        ...text('ILBM'),
+        ...chunk('BMHD', [0, 16, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 16, 0, 1]),
+        ...chunk('CMAP', [255, 0, 0, 0, 0, 255]),
+        ...chunk('CRNG', [0, 0, 0x40, 0, 0, 1, 0, 1]),
+        ...chunk('BODY', [0xff, 0x00]),
+      ];
+      (window as any).__drop(new Uint8Array([...text('FORM'), 0, 0, 0, body.length, ...body]), 'cycle.iff');
+    });
+    const button = page.locator('#motion-toggle');
+    await button.filter({ hasText: 'Cycle colours' }).waitFor({ timeout: 10_000 });
+    const still = await topLeft(page);
+    await page.waitForTimeout(200);
+    assert.equal(await topLeft(page), still);
+    assert.equal(await page.locator('#motion-note').isVisible(), true);
+
+    await button.click();
+    await page.waitForFunction(
+      (before) => (document.getElementById('player-canvas') as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data.join() !== before,
+      still,
+    );
+    await button.click();
+    assert.equal(await topLeft(page), still);
+  });
+});
+
 test('the transport buttons are big enough to tap', async () => {
   await withPage({}, async (page) => {
     await page.evaluate(() => (window as any).__dropAnim({ frames: 5, reltime: 2 }));
