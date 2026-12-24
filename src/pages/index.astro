@@ -23,12 +23,19 @@ const description =
   <section class="band">
     <div class="container mac">
       <div class="prose">
-        <h2>There’s a Mac app on the way</h2>
+        <h2>There’s a Mac app too</h2>
         <p>
           It plays the same files in a window of its own. Open them from the Finder, look inside a
           ZIP or an Amiga disk, and mute or solo each channel of a tune.
         </p>
-        <p>It isn’t ready to download yet. It will need macOS 15 or later.</p>
+        <p class="mac-download">
+          <a
+            class="download"
+            href="https://github.com/play198x/play198x/releases/download/mac-v0.1.0/Play198x.dmg"
+            >Download for Mac</a
+          >
+          <span>Version 0.1.0. Free, for Apple silicon Macs with macOS 15 or later.</span>
+        </p>
       </div>
       <img
         class="mac-shot"
@@ -98,6 +105,28 @@ const description =
 
   .mac .prose {
     grid-column: 1 / -1;
+  }
+
+  .mac-download {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--h-space-3) var(--h-space-4);
+  }
+
+  .download {
+    display: inline-flex;
+    align-items: center;
+    min-height: 3rem;
+    padding: 0 var(--h-space-6);
+    background: var(--h-display-play);
+    color: #161616;
+    font-weight: var(--h-weight-major);
+    text-decoration: none;
+  }
+
+  .download:hover {
+    text-decoration: underline;
   }
 
   .mac-shot {
