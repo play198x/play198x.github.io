@@ -68,6 +68,8 @@ const IMAGE_FORMATS: Record<string, string> = {
   koala: 'a Commodore 64 Koala Paint image',
   'art-studio': 'a Commodore 64 Art Studio image',
   ilbm: 'an Amiga IFF ILBM image',
+  degas: 'an Atari ST DEGAS image',
+  neochrome: 'an Atari ST NEOchrome image',
 };
 
 const ANIMATION_FORMATS: Record<string, string> = {

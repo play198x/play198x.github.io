@@ -37,6 +37,15 @@ test('a SID entry is routed to the shared audio player', () => {
   assert.match(result.label, /SID/);
 });
 
+test('Atari ST pictures are openable, with a friendly label', () => {
+  const degas = describeEntry({ format: 'degas', confidence: 'probable' }, 32_034);
+  assert.equal(degas.route, 'image');
+  assert.match(degas.label, /^probably an Atari ST DEGAS/);
+  const neochrome = describeEntry({ format: 'neochrome', confidence: 'probable' }, 32_128);
+  assert.equal(neochrome.route, 'image');
+  assert.match(neochrome.label, /NEOchrome/);
+});
+
 test('an NES entry is routed to the shared audio player', () => {
   const result = describeEntry({ format: 'nsf', confidence: 'certain' }, 4096);
   assert.equal(result.route, 'audio');
