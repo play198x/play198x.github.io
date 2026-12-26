@@ -97,3 +97,14 @@ test('a 10,003-byte Koala file probes certain and decodes to 160×200 at 2:1', (
   // size, not the display size the aspect implies.
   assert.equal(image.rgba.length, image.width * image.height * 4);
 });
+
+test('a medium-resolution DEGAS picture decodes to 640×200 with tall pixels', () => {
+  const bytes = new Uint8Array(32_034);
+  bytes[1] = 1;
+  const probed = probe(bytes);
+  assert.equal(probed?.format, 'degas');
+  assert.equal(probed.confidence, 'probable');
+  const image = decodeImage(bytes, 'degas');
+  assert.deepEqual([image.width, image.height], [640, 200]);
+  assert.deepEqual([image.pixel_aspect_w, image.pixel_aspect_h], [1, 2]);
+});

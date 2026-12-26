@@ -320,6 +320,28 @@ test('an Amiga picture cycles its colours only when asked', async () => {
   });
 });
 
+test('an Atari ST picture draws and cycles its colours', async () => {
+  await withPage({}, async (page) => {
+    await page.evaluate(() => {
+      // Black and white change places 60 times a second. The first pixel is white.
+      const neo = new Uint8Array(32_128);
+      neo.set([0x07, 0x77], 6);
+      neo.set([0x80, 0x01, 0x80, 0x01], 48);
+      neo[128] = 0x80;
+      (window as any).__drop(neo, 'CYCLE.NEO');
+    });
+    const button = page.locator('#motion-toggle');
+    await button.filter({ hasText: 'Cycle colours' }).waitFor({ timeout: 10_000 });
+    const white = '255,255,255,255';
+    assert.equal(await topLeft(page), white);
+    await button.click();
+    await page.waitForFunction(
+      (before) => (document.getElementById('player-canvas') as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data.join() !== before,
+      white,
+    );
+  });
+});
+
 test('the transport buttons are big enough to tap', async () => {
   await withPage({}, async (page) => {
     await page.evaluate(() => (window as any).__dropAnim({ frames: 5, reltime: 2 }));
