@@ -15,6 +15,7 @@ import { serveDist } from '../scripts/serve-dist.mjs';
 import { storedZip } from '../scripts/zip-fixture.mjs';
 import { ofsDisk } from '../scripts/adf-fixture.mjs';
 import { anim } from '../scripts/anim-fixture.mjs';
+import { storedLha } from '../scripts/lha-fixture.mjs';
 
 const SITE_ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const DIST = join(SITE_ROOT, 'dist');
@@ -110,5 +111,55 @@ test('nesting deeper than one archive inside another is refused, not followed', 
     await status(page).filter({ hasText: 'no deeper' }).waitFor({ timeout: 10_000 });
     assert.match((await status(page).textContent()) ?? '', /^inner\.zip is an archive inside an archive inside outer\.zip/);
     assert.equal(await page.locator('#player-panel').isHidden(), true);
+  });
+});
+
+/** Two seconds of YM5: A-4 on channel B, then the A above it. */
+function ym(title: string): Uint8Array {
+  const number = (value: number) => [value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255];
+  const text = (it: string) => [...new TextEncoder().encode(it)];
+  const bytes = [...text('YM5!LeOnArD!'), ...number(100), ...number(0), 0, 0, ...number(2_000_000), 0, 50];
+  bytes.push(...number(0), 0, 0, ...text(`${title}\0Nobody\0Test\0`));
+  for (let frame = 0; frame < 100; frame += 1) {
+    bytes.push(0, 0, ...(frame < 50 ? [28, 1] : [142, 0]), 0, 0, 0, 0x3d, 0, 15, 0, 0, 0, 0xff, 0, 0);
+  }
+  return new Uint8Array(bytes);
+}
+
+test('a YM tune in its own LHA archive plays, and its slider moves it', async () => {
+  await withPage(async (page) => {
+    await drop(page, 'Harbour Lights.ym', storedLha('HARBOUR.BIN', ym('Harbour')));
+    const panel = page.locator('#audio-player-panel');
+    await panel.locator('#audio-title').filter({ hasText: 'Harbour' }).waitFor({ timeout: 10_000 });
+    assert.equal(await panel.locator('#audio-name').textContent(), 'Harbour Lights.ym');
+    assert.equal((await panel.locator('#audio-by').textContent())?.trim(), 'Nobody, Test');
+    assert.equal(await panel.locator('#audio-length').textContent(), '0:02, then loops');
+    const strips = panel.locator('#tune-strips > li');
+    assert.equal(await strips.count(), 3);
+
+    const slider = panel.locator('input[type=range]');
+    assert.equal(await slider.isVisible(), true);
+    await slider.evaluate((it: HTMLInputElement) => {
+      it.value = '1100';
+      it.dispatchEvent(new Event('input', { bubbles: true }));
+      it.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const play = panel.locator('#audio-play-button');
+    await play.click();
+    await strips.nth(1).filter({ hasText: 'A-5' }).waitFor({ timeout: 10_000 });
+  });
+});
+
+test('a ZIP of YM tunes lists each as a tune, and keeps the list', async () => {
+  await withPage(async (page) => {
+    const tunes = ['One', 'Two'].map((it) => ({ name: `${it}.ym`, bytes: storedLha('X.BIN', ym(it)) }));
+    await drop(page, 'tunes.zip', storedZip(tunes));
+    const rows = page.locator('#archive-entries .archive-entry-button');
+    await rows.first().waitFor({ timeout: 10_000 });
+    assert.match((await rows.nth(1).textContent()) ?? '', /Two\.ym a YM tune/);
+    await rows.nth(1).click();
+    await page.locator('#audio-title').filter({ hasText: 'Two' }).waitFor({ timeout: 10_000 });
+    assert.equal(await page.locator('#audio-name').textContent(), 'Two.ym');
+    assert.equal(await rows.count(), 2);
   });
 });

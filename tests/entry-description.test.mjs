@@ -53,6 +53,12 @@ test('an NES entry is routed to the shared audio player', () => {
   assert.match(result.label, /NES tune/);
 });
 
+test('a YM entry is routed to the shared audio player', () => {
+  const result = describeEntry({ format: 'ym', confidence: 'certain' }, 4096);
+  assert.equal(result.route, 'audio');
+  assert.match(result.label, /YM tune/);
+});
+
 test('a probable (not certain) audio entry says so in its label', () => {
   const result = describeEntry({ format: 'protracker', confidence: 'probable' }, 1084);
 

@@ -28,6 +28,7 @@ import init, {
   ayMeta,
   nsfMeta,
   sidMeta,
+  ymMeta,
   probe,
   wasmMemory,
   Animation,
@@ -84,6 +85,8 @@ const AUDIO_FORMATS: Record<string, string> = {
   ay: 'a ZX Spectrum AY tune',
   sid: 'a Commodore 64 SID tune',
   nsf: 'an NES tune',
+  // Not "an Atari ST tune": a few come from other machines with the same chip.
+  ym: 'a YM tune',
 };
 
 /**
@@ -211,6 +214,29 @@ export function openNested(bytes: Uint8Array, name: string): Container | undefin
     return undefined;
   }
   return nested;
+}
+
+/**
+ * The file inside `bytes` when they are a ZIP or LHA archive of just one that
+ * this player knows, or `bytes` themselves. Nearly every `.ym` tune is an LHA
+ * archive of itself, and in a list of them it should read as the tune.
+ */
+function unwrapped(bytes: Uint8Array, name: string): Uint8Array {
+  const nested = openNested(bytes, name);
+  if (!nested) {
+    return bytes;
+  }
+  try {
+    const path = nested.kind !== 'adf' && nested.entry_count === 1 ? nested.entry_path(0) : undefined;
+    const inside = path === undefined ? undefined : nested.read(path);
+    const probed = inside && probe(inside);
+    probed?.free();
+    return inside && probed ? inside : bytes;
+  } catch {
+    return bytes;
+  } finally {
+    nested.free();
+  }
 }
 
 // The core caps a container's resident bytes at 64 MiB — see
@@ -432,6 +458,7 @@ const VOICES = {
   ay: ['A', 'B', 'C', 'Speaker'],
   sid: ['1', '2', '3'],
   nsf: ['Pulse 1', 'Pulse 2', 'Triangle', 'Noise', 'Samples'],
+  ym: ['A', 'B', 'C'],
 };
 
 /** Fill the panel for a `.ay` tune, including its song list. */
@@ -542,6 +569,41 @@ function describeChipFile(
     els.song.value = `${start}`;
     els.songWrap.hidden = false;
   }
+}
+
+/** Fill the panel for a YM tune, and return how long it is. */
+function describeYmFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array): number | undefined {
+  resetSongSelector(els);
+  let meta: ReturnType<typeof ymMeta> | undefined;
+  try {
+    meta = ymMeta(bytes);
+  } catch {
+    meta = undefined;
+  }
+
+  if (els.samples) els.samples.hidden = true;
+  if (els.voices) els.voices.textContent = meta ? `${VOICES.ym.length}` : '';
+  if (els.length) {
+    els.length.textContent = meta
+      ? describeDuration({ durationMs: meta.durationMs, loops: true })
+      : describeSize(bytes.byteLength);
+  }
+  if (els.by) {
+    const by = meta?.lacksDrums
+      ? 'The drums aren’t in this file, so it plays without them.'
+      : [meta?.author, meta?.comment].map((it) => it?.trim()).filter(Boolean).join(', ');
+    els.by.textContent = by;
+    els.by.hidden = by === '';
+  }
+  const title = meta?.title.trim() ?? '';
+  if (els.title && els.titleLabel) {
+    els.title.textContent = title;
+    els.title.hidden = title === '';
+    els.titleLabel.hidden = title === '';
+  }
+  const durationMs = meta?.durationMs;
+  meta?.free();
+  return durationMs;
 }
 
 function audioElements() {
@@ -884,6 +946,9 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
   } else if (format === 'sid' || format === 'nsf') {
     describeChipFile(els, bytes, format);
     tuneView?.load({ voices: VOICES[format] });
+  } else if (format === 'ym') {
+    const durationMs = describeYmFile(els, bytes);
+    tuneView?.load({ voices: VOICES.ym, durationMs });
   } else {
     resetSongSelector(els);
 
@@ -1207,7 +1272,7 @@ function markCurrent(row: Element | undefined): void {
 function openEntry(container: Container, path: string, file: File, depth = 0): void {
   let bytes: Uint8Array;
   try {
-    bytes = container.read(path);
+    bytes = unwrapped(container.read(path), path);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     report(`Couldn't read "${path}" from ${file.name}: ${detail}`);
@@ -1229,7 +1294,9 @@ function openEntry(container: Container, path: string, file: File, depth = 0): v
     hideAudioPlayer();
     showAnimation(bytes, path);
   } else if (result.route === 'audio' && format) {
-    showAudioPlayer(bytes, path, format, certain);
+    // The name inside a YM tune's own archive is often an old 8.3 one.
+    const alone = depth === 0 && container.entry_count === 1;
+    showAudioPlayer(bytes, format === 'ym' && alone ? file.name : path, format, certain);
   } else {
     hideAllPanels();
     const nested = probed ? undefined : openNested(bytes, path);
@@ -1270,7 +1337,7 @@ function archiveEntryRow(container: Container, path: string, file: File, depth: 
 
   let description: EntryDescription;
   try {
-    const bytes = container.read(path);
+    const bytes = unwrapped(container.read(path), path);
     const probed = probe(bytes);
     description = describeEntry(probed, bytes.byteLength);
     const recognised = probed !== undefined;
