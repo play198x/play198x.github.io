@@ -486,6 +486,7 @@ const shelf = [
 
   .strip-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     color: var(--deck-soft);
   }
@@ -745,6 +746,11 @@ const shelf = [
     /* Three voices share a row, with their buttons one above the other. */
     .strips.is-tall {
       grid-template-columns: repeat(var(--voices), minmax(0, 1fr));
+    }
+
+    /* Five are too many for that. */
+    .strips.is-tall:has(> :nth-child(5)) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
     .is-tall .strip {
