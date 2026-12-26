@@ -26,6 +26,7 @@ import init, {
   decode_image,
   moduleMeta,
   ayMeta,
+  nsfMeta,
   sidMeta,
   probe,
   wasmMemory,
@@ -80,6 +81,7 @@ const AUDIO_FORMATS: Record<string, string> = {
   // describe the wrong thing to anyone who knows the difference.
   ay: 'a ZX Spectrum AY tune',
   sid: 'a Commodore 64 SID tune',
+  nsf: 'an NES tune',
 };
 
 /**
@@ -427,6 +429,7 @@ const VOICES = {
   // The sound chip's own names for its channels, then the 1-bit speaker.
   ay: ['A', 'B', 'C', 'Speaker'],
   sid: ['1', '2', '3'],
+  nsf: ['Pulse 1', 'Pulse 2', 'Triangle', 'Noise', 'Samples'],
 };
 
 /** Fill the panel for a `.ay` tune, including its song list. */
@@ -492,21 +495,27 @@ function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array
 }
 
 /** Fill the panel for a PSID/RSID tune and select its declared start song. */
-function describeSidFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array): void {
+/** Fill the panel for a SID or NES tune, whose headers say much the same. */
+function describeChipFile(
+  els: ReturnType<typeof audioElements>,
+  bytes: Uint8Array,
+  format: 'sid' | 'nsf',
+): void {
   resetSongSelector(els);
-  let meta: ReturnType<typeof sidMeta> | undefined;
+  let meta: ReturnType<typeof sidMeta> | ReturnType<typeof nsfMeta> | undefined;
   try {
-    meta = sidMeta(bytes);
+    meta = format === 'sid' ? sidMeta(bytes) : nsfMeta(bytes);
   } catch {
     meta = undefined;
   }
 
   if (els.samples) els.samples.hidden = true;
-  if (els.voices) els.voices.textContent = meta ? '3' : '';
-  // A SID tune has nowhere to say how long it is.
+  if (els.voices) els.voices.textContent = meta ? `${VOICES[format].length}` : '';
+  // Neither has anywhere to say how long it is.
   if (els.length) els.length.textContent = 'not given by the file';
   if (els.by) {
-    const by = [meta?.author, meta?.released].map((it) => it?.trim()).filter(Boolean).join(', ');
+    const released = meta && ('released' in meta ? meta.released : meta.copyright);
+    const by = [meta?.author, released].map((it) => it?.trim()).filter(Boolean).join(', ');
     els.by.textContent = by;
     els.by.hidden = by === '';
   }
@@ -870,9 +879,9 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
   if (format === 'ay') {
     describeAyFile(els, bytes);
     tuneView?.load({ voices: VOICES.ay });
-  } else if (format === 'sid') {
-    describeSidFile(els, bytes);
-    tuneView?.load({ voices: VOICES.sid });
+  } else if (format === 'sid' || format === 'nsf') {
+    describeChipFile(els, bytes, format);
+    tuneView?.load({ voices: VOICES[format] });
   } else {
     resetSongSelector(els);
 

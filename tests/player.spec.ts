@@ -220,3 +220,66 @@ test('a dropped callable PSID plays through the real wasm worklet', async () => 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('a dropped NES tune plays, with a strip for each of its five channels', async () => {
+  if (!existsSync(DIST)) throw new Error('player.spec: no dist/ — run `npm run build` first.');
+  const { server, baseUrl } = await serveDist(DIST);
+  try {
+    const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+    try {
+      const page = await browser.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('#drop-target');
+
+      await page.evaluate(() => {
+        // init: hold 440 Hz on the first pulse, then RTS. play: that RTS.
+        const code = [
+          0xa9, 0xbf, 0x8d, 0x00, 0x40, 0xa9, 0xfd, 0x8d, 0x02, 0x40, 0xa9, 0x00, 0x8d, 0x03, 0x40, 0x60,
+        ];
+        const bytes = new Uint8Array(0x80 + code.length);
+        // Three songs, starting with the second.
+        bytes.set([0x4e, 0x45, 0x53, 0x4d, 0x1a, 1, 3, 2, 0, 0x80, 0, 0x80, 15, 0x80], 0);
+        bytes.set(new TextEncoder().encode('Browser NES'), 0x0e);
+        bytes.set(new TextEncoder().encode('<?>'), 0x2e);
+        bytes.set(new TextEncoder().encode('2026 Nobody'), 0x4e);
+        bytes.set(code, 0x80);
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], 'browser.nsf', { type: 'application/octet-stream' }));
+        document
+          .getElementById('drop-target')
+          ?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      });
+
+      const panel = page.locator('#audio-player-panel');
+      await panel.waitFor({ state: 'visible', timeout: 10_000 });
+      assert.match((await panel.locator('#audio-format').textContent()) ?? '', /NES tune/);
+      assert.equal(await panel.locator('#audio-title').textContent(), 'Browser NES');
+      assert.equal(await panel.locator('#audio-voices').textContent(), '5');
+      assert.equal((await panel.locator('#audio-by').textContent())?.trim(), '2026 Nobody');
+      const strips = panel.locator('#tune-strips > li');
+      assert.equal(await strips.count(), 5);
+      assert.match((await strips.nth(2).textContent()) ?? '', /Triangle/);
+
+      const play = panel.locator('#audio-play-button');
+      await play.click();
+      await play.filter({ hasText: 'Pause' }).waitFor({ timeout: 10_000 });
+      await page.waitForFunction(
+        () => /frame [1-9]/.test(document.getElementById('audio-position')?.textContent ?? ''),
+        undefined,
+        { timeout: 10_000 },
+      );
+      assert.match((await strips.first().textContent()) ?? '', /A-4/);
+      assert.equal((await panel.locator('#audio-status').textContent())?.trim(), '');
+      assert.deepEqual(errors, [], `page logged an error: ${errors.join('; ')}`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
