@@ -26,6 +26,7 @@ import init, {
   decode_image,
   moduleMeta,
   ayMeta,
+  gbsMeta,
   nsfMeta,
   sidMeta,
   ymMeta,
@@ -85,6 +86,7 @@ const AUDIO_FORMATS: Record<string, string> = {
   ay: 'a ZX Spectrum AY tune',
   sid: 'a Commodore 64 SID tune',
   nsf: 'an NES tune',
+  gbs: 'a Game Boy tune',
   // Not "an Atari ST tune": a few come from other machines with the same chip.
   ym: 'a YM tune',
 };
@@ -458,6 +460,7 @@ const VOICES = {
   ay: ['A', 'B', 'C', 'Speaker'],
   sid: ['1', '2', '3'],
   nsf: ['Pulse 1', 'Pulse 2', 'Triangle', 'Noise', 'Samples'],
+  gbs: ['Pulse 1', 'Pulse 2', 'Wave', 'Noise'],
   ym: ['A', 'B', 'C'],
 };
 
@@ -524,23 +527,24 @@ function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array
 }
 
 /** Fill the panel for a PSID/RSID tune and select its declared start song. */
-/** Fill the panel for a SID or NES tune, whose headers say much the same. */
+/** Fill the panel for a SID, NES or Game Boy tune, whose headers say much the same. */
 function describeChipFile(
   els: ReturnType<typeof audioElements>,
   bytes: Uint8Array,
-  format: 'sid' | 'nsf',
+  format: 'sid' | 'nsf' | 'gbs',
 ): void {
   resetSongSelector(els);
-  let meta: ReturnType<typeof sidMeta> | ReturnType<typeof nsfMeta> | undefined;
+  const read = { sid: sidMeta, nsf: nsfMeta, gbs: gbsMeta }[format];
+  let meta: ReturnType<typeof read> | undefined;
   try {
-    meta = format === 'sid' ? sidMeta(bytes) : nsfMeta(bytes);
+    meta = read(bytes);
   } catch {
     meta = undefined;
   }
 
   if (els.samples) els.samples.hidden = true;
   if (els.voices) els.voices.textContent = meta ? `${VOICES[format].length}` : '';
-  // Neither has anywhere to say how long it is.
+  // None has anywhere to say how long it is.
   if (els.length) els.length.textContent = 'not given by the file';
   if (els.by) {
     const released = meta && ('released' in meta ? meta.released : meta.copyright);
@@ -943,7 +947,7 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
   if (format === 'ay') {
     describeAyFile(els, bytes);
     tuneView?.load({ voices: VOICES.ay });
-  } else if (format === 'sid' || format === 'nsf') {
+  } else if (format === 'sid' || format === 'nsf' || format === 'gbs') {
     describeChipFile(els, bytes, format);
     tuneView?.load({ voices: VOICES[format] });
   } else if (format === 'ym') {
