@@ -60,6 +60,13 @@ test('a Game Boy entry is routed to the shared audio player', () => {
   assert.match(result.label, /Game Boy tune/);
 });
 
+test('an Atari 8-bit entry is routed to the shared audio player', () => {
+  const result = describeEntry({ format: 'sap', confidence: 'certain' }, 4096);
+  assert.equal(result.route, 'audio');
+  assert.equal(result.openable, true);
+  assert.match(result.label, /Atari 8-bit tune/);
+});
+
 test('a YM entry is routed to the shared audio player', () => {
   const result = describeEntry({ format: 'ym', confidence: 'certain' }, 4096);
   assert.equal(result.route, 'audio');

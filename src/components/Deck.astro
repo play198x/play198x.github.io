@@ -753,6 +753,11 @@ const shelf = [
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
+    /* Eight are two sound chips: the left one's four, then the right one's. */
+    .strips.is-tall:has(> :nth-child(8)) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
     .is-tall .strip {
       padding: var(--h-space-2);
     }
