@@ -28,6 +28,7 @@ import init, {
   ayMeta,
   gbsMeta,
   nsfMeta,
+  sapMeta,
   sidMeta,
   ymMeta,
   probe,
@@ -87,6 +88,7 @@ const AUDIO_FORMATS: Record<string, string> = {
   sid: 'a Commodore 64 SID tune',
   nsf: 'an NES tune',
   gbs: 'a Game Boy tune',
+  sap: 'an Atari 8-bit tune',
   // Not "an Atari ST tune": a few come from other machines with the same chip.
   ym: 'a YM tune',
 };
@@ -461,6 +463,9 @@ const VOICES = {
   sid: ['1', '2', '3'],
   nsf: ['Pulse 1', 'Pulse 2', 'Triangle', 'Noise', 'Samples'],
   gbs: ['Pulse 1', 'Pulse 2', 'Wave', 'Noise'],
+  // Four a sound chip, and the computer's own speaker in a tune that uses it.
+  sap: ['1', '2', '3', '4', 'Speaker'],
+  sapStereo: ['L1', 'L2', 'L3', 'L4', 'R1', 'R2', 'R3', 'R4'],
   ym: ['A', 'B', 'C'],
 };
 
@@ -526,15 +531,14 @@ function describeAyFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array
   }
 }
 
-/** Fill the panel for a PSID/RSID tune and select its declared start song. */
-/** Fill the panel for a SID, NES or Game Boy tune, whose headers say much the same. */
+/** Fill the panel for a SID, NES, Game Boy or Atari 8-bit tune, whose headers say much the same. */
 function describeChipFile(
   els: ReturnType<typeof audioElements>,
   bytes: Uint8Array,
-  format: 'sid' | 'nsf' | 'gbs',
+  format: 'sid' | 'nsf' | 'gbs' | 'sap',
 ): void {
   resetSongSelector(els);
-  const read = { sid: sidMeta, nsf: nsfMeta, gbs: gbsMeta }[format];
+  const read = { sid: sidMeta, nsf: nsfMeta, gbs: gbsMeta, sap: sapMeta }[format];
   let meta: ReturnType<typeof read> | undefined;
   try {
     meta = read(bytes);
@@ -544,10 +548,11 @@ function describeChipFile(
 
   if (els.samples) els.samples.hidden = true;
   if (els.voices) els.voices.textContent = meta ? `${VOICES[format].length}` : '';
-  // None has anywhere to say how long it is.
+  // Only an Atari tune has anywhere to say how long it is.
   if (els.length) els.length.textContent = 'not given by the file';
   if (els.by) {
-    const released = meta && ('released' in meta ? meta.released : meta.copyright);
+    const released =
+      meta && ('released' in meta ? meta.released : 'date' in meta ? meta.date : meta.copyright);
     const by = [meta?.author, released].map((it) => it?.trim()).filter(Boolean).join(', ');
     els.by.textContent = by;
     els.by.hidden = by === '';
@@ -573,6 +578,36 @@ function describeChipFile(
     els.song.value = `${start}`;
     els.songWrap.hidden = false;
   }
+}
+
+/** Say how long the chosen song of an Atari 8-bit tune is. */
+function describeSapLength(length: HTMLElement | null, meta: ReturnType<typeof sapMeta> | undefined): void {
+  if (!length) return;
+  const durationMs = meta?.songDurationMs(currentSong);
+  length.textContent =
+    durationMs === undefined
+      ? 'not given by the file'
+      : describeDuration({ durationMs, loops: meta?.songLoops(currentSong) ?? false });
+}
+
+/** Fill the panel for an Atari 8-bit tune, and return its channels' names. */
+function describeSapFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array): readonly string[] {
+  describeChipFile(els, bytes, 'sap');
+  let names = VOICES.sap.slice(0, 4);
+  try {
+    const meta = sapMeta(bytes);
+    describeSapLength(els.length, meta);
+    if (meta.stereo) names = VOICES.sapStereo;
+    meta.free();
+    // Only its code says whether a tune uses the speaker.
+    const player = new Player(bytes, currentSong, 48_000);
+    if (player.voiceCount === VOICES.sap.length) names = VOICES.sap;
+    player.free();
+  } catch {
+    // Pressing Play says what is wrong with it.
+  }
+  if (els.voices) els.voices.textContent = `${names.length}`;
+  return names;
 }
 
 /** Fill the panel for a YM tune, and return how long it is. */
@@ -950,6 +985,8 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
   } else if (format === 'sid' || format === 'nsf' || format === 'gbs') {
     describeChipFile(els, bytes, format);
     tuneView?.load({ voices: VOICES[format] });
+  } else if (format === 'sap') {
+    tuneView?.load({ voices: describeSapFile(els, bytes) });
   } else if (format === 'ym') {
     const durationMs = describeYmFile(els, bytes);
     tuneView?.load({ voices: VOICES.ym, durationMs });
@@ -1219,6 +1256,11 @@ export function wireAudioPlayer(): void {
   song?.addEventListener('change', () => {
     const chosen = Number.parseInt(song.value, 10);
     currentSong = Number.isNaN(chosen) ? 0 : chosen;
+    if (pendingAudioBytes && probe(pendingAudioBytes)?.format === 'sap') {
+      const meta = sapMeta(pendingAudioBytes);
+      describeSapLength(document.getElementById('audio-length'), meta);
+      meta.free();
+    }
 
     if (!currentAudio) {
       return;

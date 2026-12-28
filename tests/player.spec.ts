@@ -346,3 +346,69 @@ test('a dropped Game Boy tune plays, with a strip for each of its four channels'
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('a dropped Atari tune for two sound chips plays, and its second song ends', async () => {
+  if (!existsSync(DIST)) throw new Error('player.spec: no dist/ — run `npm run build` first.');
+  const { server, baseUrl } = await serveDist(DIST);
+  try {
+    const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+    try {
+      const page = await browser.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('#drop-target');
+
+      await page.evaluate(() => {
+        // init: hold 440 Hz on the first chip's first channel, then RTS. play: that RTS.
+        const code = [0xa9, 71, 0x8d, 0x00, 0xd2, 0xa9, 0xa8, 0x8d, 0x01, 0xd2, 0x60];
+        const header = [
+          'SAP', 'AUTHOR "Nobody"', 'NAME "Browser Atari"', 'DATE "2026"', 'SONGS 2', 'STEREO',
+          'TYPE B', 'INIT 2000', 'PLAYER 200A', 'TIME 01:05 LOOP', 'TIME 00:01', '',
+        ];
+        const text = new TextEncoder().encode(header.join('\r\n'));
+        const bytes = new Uint8Array([...text, 0xff, 0xff, 0x00, 0x20, 0x0a, 0x20, ...code]);
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], 'browser.sap', { type: 'application/octet-stream' }));
+        document
+          .getElementById('drop-target')
+          ?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      });
+
+      const panel = page.locator('#audio-player-panel');
+      await panel.waitFor({ state: 'visible', timeout: 10_000 });
+      assert.match((await panel.locator('#audio-format').textContent()) ?? '', /Atari 8-bit tune/);
+      assert.equal(await panel.locator('#audio-title').textContent(), 'Browser Atari');
+      assert.equal(await panel.locator('#audio-voices').textContent(), '8');
+      assert.equal((await panel.locator('#audio-by').textContent())?.trim(), 'Nobody, 2026');
+      const strips = panel.locator('#tune-strips > li');
+      assert.equal(await strips.count(), 8);
+      assert.match((await strips.nth(4).textContent()) ?? '', /R1/);
+
+      assert.equal(await panel.locator('#audio-length').textContent(), '1:05, then loops');
+
+      const play = panel.locator('#audio-play-button');
+      await play.click();
+      await play.filter({ hasText: 'Pause' }).waitFor({ timeout: 10_000 });
+      await page.waitForFunction(
+        () => /frame [1-9]/.test(document.getElementById('audio-position')?.textContent ?? ''),
+        undefined,
+        { timeout: 10_000 },
+      );
+      assert.match((await strips.first().textContent()) ?? '', /A-4/);
+      assert.equal((await panel.locator('#audio-status').textContent())?.trim(), '');
+      await panel.locator('#audio-song').selectOption('1');
+      assert.equal(await panel.locator('#audio-length').textContent(), '0:01');
+      await play.filter({ hasText: 'Pause' }).waitFor({ timeout: 10_000 });
+      await play.filter({ hasText: /Play/ }).waitFor({ timeout: 10_000 });
+      assert.deepEqual(errors, [], `page logged an error: ${errors.join('; ')}`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
