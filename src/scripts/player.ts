@@ -30,6 +30,7 @@ import init, {
   nsfMeta,
   sapMeta,
   sidMeta,
+  spcMeta,
   ymMeta,
   probe,
   wasmMemory,
@@ -89,6 +90,7 @@ const AUDIO_FORMATS: Record<string, string> = {
   nsf: 'an NES tune',
   gbs: 'a Game Boy tune',
   sap: 'an Atari 8-bit tune',
+  spc: 'an SNES tune',
   // Not "an Atari ST tune": a few come from other machines with the same chip.
   ym: 'a YM tune',
 };
@@ -466,6 +468,7 @@ const VOICES = {
   // Four a sound chip, and the computer's own speaker in a tune that uses it.
   sap: ['1', '2', '3', '4', 'Speaker'],
   sapStereo: ['L1', 'L2', 'L3', 'L4', 'R1', 'R2', 'R3', 'R4'],
+  spc: ['1', '2', '3', '4', '5', '6', '7', '8'],
   ym: ['A', 'B', 'C'],
 };
 
@@ -608,6 +611,39 @@ function describeSapFile(els: ReturnType<typeof audioElements>, bytes: Uint8Arra
   }
   if (els.voices) els.voices.textContent = `${names.length}`;
   return names;
+}
+
+/** Fill the panel for an SNES tune: one song, and the game it is from. */
+function describeSpcFile(els: ReturnType<typeof audioElements>, bytes: Uint8Array): void {
+  resetSongSelector(els);
+  let meta: ReturnType<typeof spcMeta> | undefined;
+  try {
+    meta = spcMeta(bytes);
+  } catch {
+    meta = undefined;
+  }
+
+  if (els.samples) els.samples.hidden = true;
+  if (els.voices) els.voices.textContent = meta ? `${VOICES.spc.length}` : '';
+  if (els.length) {
+    const durationMs = meta?.durationMs;
+    els.length.textContent =
+      durationMs === undefined ? 'not given by the file' : describeDuration({ durationMs, loops: false });
+  }
+  if (els.by) {
+    const copyright = meta?.copyright ? `(${meta.copyright})` : '';
+    const game = [meta?.game.trim(), copyright].filter(Boolean).join(' ');
+    const by = [meta?.artist.trim(), game].filter(Boolean).join(', ');
+    els.by.textContent = by;
+    els.by.hidden = by === '';
+  }
+  const title = meta?.title.trim() ?? '';
+  if (els.title && els.titleLabel) {
+    els.title.textContent = title;
+    els.title.hidden = title === '';
+    els.titleLabel.hidden = title === '';
+  }
+  meta?.free();
 }
 
 /** Fill the panel for a YM tune, and return how long it is. */
@@ -987,6 +1023,9 @@ function showAudioPlayer(bytes: Uint8Array, sourceLabel: string, format: string,
     tuneView?.load({ voices: VOICES[format] });
   } else if (format === 'sap') {
     tuneView?.load({ voices: describeSapFile(els, bytes) });
+  } else if (format === 'spc') {
+    describeSpcFile(els, bytes);
+    tuneView?.load({ voices: VOICES.spc });
   } else if (format === 'ym') {
     const durationMs = describeYmFile(els, bytes);
     tuneView?.load({ voices: VOICES.ym, durationMs });
