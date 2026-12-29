@@ -67,6 +67,13 @@ test('an Atari 8-bit entry is routed to the shared audio player', () => {
   assert.match(result.label, /Atari 8-bit tune/);
 });
 
+test('an SNES entry is routed to the shared audio player', () => {
+  const result = describeEntry({ format: 'spc', confidence: 'certain' }, 66_048);
+  assert.equal(result.route, 'audio');
+  assert.equal(result.openable, true);
+  assert.match(result.label, /SNES tune/);
+});
+
 test('a YM entry is routed to the shared audio player', () => {
   const result = describeEntry({ format: 'ym', confidence: 'certain' }, 4096);
   assert.equal(result.route, 'audio');

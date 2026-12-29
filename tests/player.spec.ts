@@ -412,3 +412,75 @@ test('a dropped Atari tune for two sound chips plays, and its second song ends',
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('a dropped SNES tune plays through eight channels, then ends', async () => {
+  if (!existsSync(DIST)) throw new Error('player.spec: no dist/ — run `npm run build` first.');
+  const { server, baseUrl } = await serveDist(DIST);
+  try {
+    const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+    try {
+      const page = await browser.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('#drop-target');
+
+      await page.evaluate(() => {
+        const bytes = new Uint8Array(0x10200);
+        const put = (at: number, data: string | number[]) =>
+          bytes.set(typeof data === 'string' ? new TextEncoder().encode(data) : data, at);
+        put(0, 'SNES-SPC700 Sound File Data v0.30');
+        put(0x26, [0x02]);
+        put(0x2e, 'Browser SNES');
+        put(0x4e, 'A Game');
+        put(0xa9, '1');
+        put(0xac, '500');
+        put(0xb1, 'Nobody');
+        // A branch to itself, then a square wave for the third channel to hold.
+        put(0x300, [0x2f, 0xfe]);
+        put(0x1100, [0x00, 0x11, 0x00, 0x11]);
+        put(0x1200, [0xb3, 0x77, 0x77, 0x77, 0x77, 0x99, 0x99, 0x99, 0x99]);
+        put(0x10120, [0x40, 0x40, 0x00, 0x04, 0x00, 0x00, 0x00, 0x7f]);
+        for (const [register, value] of [[0x0c, 0x7f], [0x1c, 0x7f], [0x4c, 0x04], [0x5d, 0x10], [0x6c, 0x20]]) {
+          put(0x10100 + register, [value]);
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], 'browser.spc', { type: 'application/octet-stream' }));
+        document
+          .getElementById('drop-target')
+          ?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      });
+
+      const panel = page.locator('#audio-player-panel');
+      await panel.waitFor({ state: 'visible', timeout: 10_000 });
+      assert.match((await panel.locator('#audio-format').textContent()) ?? '', /SNES tune/);
+      assert.equal(await panel.locator('#audio-title').textContent(), 'Browser SNES');
+      assert.equal(await panel.locator('#audio-voices').textContent(), '8');
+      assert.equal((await panel.locator('#audio-by').textContent())?.trim(), 'Nobody, A Game');
+      const strips = panel.locator('#tune-strips > li');
+      assert.equal(await strips.count(), 8);
+      assert.match((await strips.nth(4).textContent()) ?? '', /5/);
+
+      assert.equal(await panel.locator('#audio-length').textContent(), '0:02');
+
+      const play = panel.locator('#audio-play-button');
+      await play.click();
+      await play.filter({ hasText: 'Pause' }).waitFor({ timeout: 10_000 });
+      await page.waitForFunction(
+        () => /frame [1-9]/.test(document.getElementById('audio-position')?.textContent ?? ''),
+        undefined,
+        { timeout: 10_000 },
+      );
+      assert.equal((await panel.locator('#audio-status').textContent())?.trim(), '');
+      await play.filter({ hasText: /Play/ }).waitFor({ timeout: 10_000 });
+      assert.deepEqual(errors, [], `page logged an error: ${errors.join('; ')}`);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
